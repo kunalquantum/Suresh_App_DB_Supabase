@@ -1,0 +1,1039 @@
+import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { SafeAreaView, View, StyleSheet, Text, ScrollView, Pressable, Modal, ImageBackground, TextInput, KeyboardAvoidingView, Platform, Keyboard, Dimensions } from 'react-native';
+import { PanGestureHandler, State } from 'react-native-gesture-handler';
+import { LinearGradient } from 'expo-linear-gradient';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { GridHeader } from '../components/grid/GridHeader';
+import { GridRow } from '../components/grid/GridRow';
+import { useAuth } from '../auth/AuthContext';
+import { LabeledInput } from '../components/ui/LabeledInput';
+
+import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation } from '../repositories/submissions';
+import { getWorkerRates, getSkuSequence, getWorkerDbRates } from '../repositories/rates';
+import { Feather, FontAwesome5, MaterialIcons } from '@expo/vector-icons';
+import { StatusBar } from 'expo-status-bar';
+
+type Line = {
+    name: string;
+    sku?: number;
+    mr?: number;
+    fr?: number;
+    delbRate?: number;
+    sale?: number;
+    amount?: number;
+    percent?: string;
+    order?: string;
+};
+
+const COLUMNS = [
+    { key: 'name', title: 'SKU', width: 90, onPressKey: '__openModal', editable: false, color: '#2563eb', fontWeight: '700' as const },
+    { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f8fafc' },
+    { key: 'mr', title: 'MR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, color: '#dc2626', backgroundColor: '#fef2f2' },
+    { key: 'fr', title: 'FR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f8fafc' },
+    { key: 'sale', title: 'SALE', width: 70, align: 'right' as const, editable: false, fontWeight: '600' as const, color: '#0891b2' },
+    { key: 'amount', title: 'AMT', width: 90, align: 'right' as const, editable: false, fontWeight: '700' as const, color: '#059669' },
+    { key: 'order', title: 'ORD', width: 60, align: 'right' as const, color: '#d97706' },
+];
+
+const DEFAULT_SKUS: string[] = [
+    'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUM 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
+];
+
+// Helper function to get day of week
+const getDayOfWeek = (date: Date): string => {
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return days[date.getDay()];
+};
+
+// Function to get the correct image for each SKU
+const getSkuImage = (skuName?: string) => {
+    if (!skuName) return require('../assets/icon.png');
+
+    // Map SKU names to their corresponding images (only for files that actually exist)
+    const skuImageMap: { [key: string]: any } = {
+        'LARGE 350': require('../assets/SKUs/Large 350.png'),
+        'ECO 800': require('../assets/SKUs/ECO 800.png'),
+        'BR 400': require('../assets/SKUs/BR 400.png'),
+        'FRT 200': require('../assets/SKUs/FRT 200.png'),
+        'H ATTA 200': require('../assets/SKUs/H ATTA 200.png'),
+        'MG 400': require('../assets/SKUs/MG 400.png'),
+        'WW 450': require('../assets/SKUs/VV 450.png'), // Using VV 450 image for WW 450
+        'WW 250': require('../assets/SKUs/VV 450.png'), // Using VV 450 image for WW 250
+        'H SLICE 450': require('../assets/SKUs/H SLICE 450.png'),
+        '600 GM': require('../assets/SKUs/600 GM.png'),
+        'BR 200': require('../assets/SKUs/BR200.png'),
+        'POP 250': require('../assets/SKUs/BR200.png'), // Using BR200 image for POP 250
+        'MG 200': require('../assets/SKUs/MG200.png'),
+        'ATTA 400': require('../assets/SKUs/AT 400.png'),
+        'BUM 70': require('../assets/SKUs/BUN70.png'),
+        'A.KULCHA': require('../assets/SKUs/AK.png'),
+        'M.KULCHA': require('../assets/SKUs/MK.png'),
+        'BUR 200': require('../assets/SKUs/BUR200.png'),
+        'BUR 100': require('../assets/SKUs/BUR200.png'), // Using BUR200 image for BUR 100
+        'PAV 250': require('../assets/SKUs/PAV250.png'),
+        'GAR 300': require('../assets/SKUs/PAV250.png'), // Using PAV250 image for GAR 300
+        'BOMB.PAV': require('../assets/SKUs/PAV250.png'), // Using PAV250 image for BOMB.PAV
+        'VAN 50': require('../assets/SKUs/V450.png'),
+        'CHO 50': require('../assets/SKUs/CHD50.png'),
+        'M PIZZA 150': require('../assets/SKUs/MP150.png'),
+        'M BUN': require('../assets/SKUs/MP150.png'), // Using MP150 image for M BUN
+        'SLICE': require('../assets/SKUs/MP150.png'), // Using MP150 image for SLICE
+        "D'nt Worry": require('../assets/SKUs/MP150.png'), // Using MP150 image for D'nt Worry
+        'FINGER': require('../assets/SKUs/MP150.png'), // Using MP150 image for FINGER
+        'TOAST': require('../assets/SKUs/MP150.png'), // Using MP150 image for TOAST
+        'C.ROLL': require('../assets/SKUs/MP150.png'), // Using MP150 image for C.ROLL
+    };
+
+    return skuImageMap[skuName] || require('../assets/icon.png');
+};
+
+export default function Worker() {
+    const { logout, user } = useAuth();
+    const [date, setDate] = useState<Date>(new Date());
+    const [showPicker, setShowPicker] = useState<boolean>(false);
+    const [skuList, setSkuList] = useState<string[]>(DEFAULT_SKUS);
+    const [rows, setRows] = useState<Line[]>(() =>
+        DEFAULT_SKUS.map((name) => ({
+            name,
+            sku: 0,
+            mr: 0,
+            fr: 0,
+            delbRate: 0,
+            sale: 0,
+            amount: 0,
+            percent: '0%',
+            order: ''
+        }))
+    );
+    const [dbRates, setDbRates] = useState<Record<string, number>>({});
+    const [refreshTrigger, setRefreshTrigger] = useState(0);
+    const [modalRow, setModalRow] = useState<Line | null>(null);
+    const [modalIndex, setModalIndex] = useState<number | null>(null);
+    const [currentSkuIndex, setCurrentSkuIndex] = useState<number>(0);
+    const [focusedCell, setFocusedCell] = useState<{ rowIndex: number, columnIndex: number } | null>(null);
+    const [isKeyboardVisible, setKeyboardVisible] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [submitSuccess, setSubmitSuccess] = useState(false);
+    const gridRefs = useRef<{ [key: string]: any }>({});
+    const mainScrollRef = useRef<ScrollView>(null);
+    const mainContentScrollRef = useRef<ScrollView>(null);
+    const dbRatesRef = useRef<Record<string, number>>({});
+    const isInitializing = useRef<boolean>(true);
+    const screenWidth = Dimensions.get('window').width;
+
+    // Helper function to recalculate amounts for a row
+    const recalculateRowAmounts = (row: Line, dbRates: Record<string, number>): Line => {
+        const sale = (Number(row.sku) || 0) - (Number(row.mr) || 0) - (Number(row.fr) || 0);
+        const dbRate = dbRates[row.name] || 0;
+        const amount = Number((sale * dbRate).toFixed(3));
+        return { ...row, sale: sale, amount: amount };
+    };
+
+    // Keyboard visibility listeners
+    useEffect(() => {
+        const keyboardDidShowListener = Keyboard.addListener('keyboardDidShow', () => {
+            setKeyboardVisible(true);
+            // Scroll to payment section when keyboard appears
+            setTimeout(() => {
+                // mainContentScrollRef.current?.scrollToEnd({ animated: true }); 
+                // Removed auto scroll to end as it can be annoying if user is editing a cell in the middle
+            }, 100);
+        });
+        const keyboardDidHideListener = Keyboard.addListener('keyboardDidHide', () => {
+            setKeyboardVisible(false);
+        });
+
+        return () => {
+            keyboardDidShowListener?.remove();
+            keyboardDidHideListener?.remove();
+        };
+    }, []);
+
+    // Handle swipe gestures for horizontal navigation
+    const handleSwipeGesture = (event: any) => {
+        const { translationX, state } = event.nativeEvent;
+
+        if (state === State.END) {
+            const swipeThreshold = 30; // Minimum distance to trigger swipe
+
+            if (translationX > swipeThreshold) {
+                // Swipe right - go to previous SKU
+                setCurrentSkuIndex(Math.max(0, currentSkuIndex - 1));
+            } else if (translationX < -swipeThreshold) {
+                // Swipe left - go to next SKU
+                setCurrentSkuIndex(Math.min(rows.length - 1, currentSkuIndex + 1));
+            }
+        }
+    };
+
+    // Navigation functions
+    const goToPrevious = () => {
+        setCurrentSkuIndex(Math.max(0, currentSkuIndex - 1));
+    };
+
+    const goToNext = () => {
+        setCurrentSkuIndex(Math.min(rows.length - 1, currentSkuIndex + 1));
+    };
+
+    // Define the exact extra products we want to show - ONLY these 6
+    const allowedExtraProducts = ['M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'];
+
+    // Partition SKUs into main (up to M PIZZA 150) and extra products
+    const mp150IndexInDefault = DEFAULT_SKUS.findIndex((n) => n === 'M PIZZA 150');
+    const mainSkuNamesDefault = mp150IndexInDefault >= 0 ? DEFAULT_SKUS.slice(0, mp150IndexInDefault + 1) : DEFAULT_SKUS;
+    const mainSet = new Set(mainSkuNamesDefault);
+
+    // Main rows: everything up to and including M PIZZA 150
+    const mainRows = rows.filter((r) => mainSet.has(r.name));
+
+    // Extra rows: Use the actual rows from state, not create new ones
+    const extraRows = rows.filter((r) => allowedExtraProducts.includes(r.name));
+
+    // Load SKU sequence (global) and reorder table for all workers
+    useEffect(() => {
+        (async () => {
+            const seq = await getSkuSequence();
+            if (seq && seq.length > 0) {
+                const ordered = seq.map((s: any) => s.name);
+                const missing = DEFAULT_SKUS.filter((n) => !ordered.includes(n));
+                const list = [...ordered, ...missing];
+                const uniqueList = Array.from(new Set(list));
+                setSkuList(uniqueList);
+                setRows((prev) => {
+                    const byName: Record<string, Line> = {};
+                    for (const r of prev) byName[r.name] = r;
+
+                    const newRowsBase = uniqueList.map((name) => byName[name] ?? {
+                        name,
+                        sku: 0,
+                        mr: 0,
+                        fr: 0,
+                        delbRate: 0,
+                        sale: 0,
+                        amount: 0,
+                        percent: '0%',
+                        order: ''
+                    } as Line);
+
+                    // Re-sort to match Grid display order: Main items first, then Extras
+                    const mainPart = newRowsBase.filter(r => mainSet.has(r.name));
+                    const extraPart = newRowsBase.filter(r => allowedExtraProducts.includes(r.name));
+                    // Catch any leftovers that technically shouldn't exist but for safety
+                    const others = newRowsBase.filter(r => !mainSet.has(r.name) && !allowedExtraProducts.includes(r.name));
+
+                    return [...mainPart, ...extraPart, ...others];
+                });
+            }
+            // Mark initialization as complete after SKU sequence is loaded
+            if (isInitializing.current && user) {
+                // Wait for other initial data to load before allowing updates
+                setTimeout(() => {
+                    isInitializing.current = false;
+                }, 1000);
+            }
+        })();
+    }, [user]);
+
+    // Prefill SKU from previous day's order values (from Admin Orders table) when the date changes
+    useEffect(() => {
+        if (!user || !user.location) return;
+        (async () => {
+            const prev = new Date(date.getTime());
+            prev.setDate(date.getDate() - 1);
+            const prevDate = prev.toISOString().slice(0, 10);
+
+            console.log(`Loading order values from ${prevDate} (Admin Table) to prefill SKU for ${date.toISOString().slice(0, 10)}`);
+
+            try {
+                // FETCH FROM ADMIN TABLE (location_orders) instead of local submissions
+                // This ensures that if Admin modified the order, the Worker sees the updated value as Opening Stock
+                const prevAdminOrders = await getAdminOrdersForLocation(prevDate, user.location!);
+
+                if (Object.keys(prevAdminOrders).length === 0) {
+                    console.log('No previous day Admin Order data found');
+                    // Optional: You could fall back to getSubmissionLinesForDate here if you wanted strict safety, 
+                    // but per requirements, we want the flow via Admin Table.
+                    return;
+                }
+
+                setRows((current) => current.map((r) => {
+                    // Use the value from Admin Orders, or keep existing if 0/undefined
+                    const newSku = prevAdminOrders[r.name] ?? r.sku ?? 0;
+                    if (prevAdminOrders[r.name] !== undefined && prevAdminOrders[r.name] > 0) {
+                        console.log(`Setting SKU for ${r.name}: ${r.sku} -> ${newSku}`);
+                    }
+                    return { ...r, sku: newSku };
+                }));
+
+            } catch (err) {
+                console.error("Failed to load prev admin orders:", err);
+            }
+        })();
+    }, [user, date]);
+
+    // Load delivery rates from admin configuration for this worker
+    useEffect(() => {
+        if (!user) return;
+        (async () => {
+            const rates = await getWorkerRates(user.id);
+            setRows((current) => current.map((r) => ({ ...r, delbRate: rates[r.name] ?? r.delbRate ?? 0 })));
+        })();
+    }, [user]);
+
+    // Load DB rates from admin configuration for this worker
+    useEffect(() => {
+        if (!user) return;
+        (async () => {
+            try {
+                const dbRatesData = await getWorkerDbRates(user.id);
+
+                if (Object.keys(dbRatesData).length === 0) {
+                    console.warn('[Worker] WARNING: No DB rates found in database for worker ID:', user.id);
+                }
+
+                dbRatesRef.current = dbRatesData; // Update ref immediately
+                setDbRates(dbRatesData);
+
+                // Recalculate amounts when DB rates are loaded (only if rows exist)
+                setRows((current) => {
+                    if (current.length === 0) return current;
+                    return current.map((r) => recalculateRowAmounts(r, dbRatesData));
+                });
+            } catch (error) {
+                console.error('[Worker] Error loading DB rates:', error);
+            }
+        })();
+    }, [user]);
+
+    // Load admin orders as SKU values for current date
+    useEffect(() => {
+        if (!user?.location || isInitializing.current) return;
+        (async () => {
+            try {
+                const adminOrders = await getAdminOrdersForLocation(
+                    date.toISOString().slice(0, 10),
+                    user.location!
+                );
+
+                if (Object.keys(adminOrders).length > 0) {
+                    setRows((current) => {
+                        if (current.length === 0) return current;
+                        return current.map((r) => {
+                            const adminOrderValue = adminOrders[r.name] || 0;
+                            if (adminOrderValue > 0) {
+                                // Calculate derived fields when SKU is updated from admin orders - use ref for latest rates
+                                const updatedRow = { ...r, sku: adminOrderValue };
+                                return recalculateRowAmounts(updatedRow, dbRatesRef.current);
+                            }
+                            return r;
+                        });
+                    });
+                }
+            } catch (error) {
+                console.error('Failed to load admin orders:', error);
+            }
+        })();
+    }, [user?.location, date, refreshTrigger]);
+
+    // Real-time refresh mechanism to check for admin order changes
+    useEffect(() => {
+        if (!user?.location || isInitializing.current) return;
+
+        const interval = setInterval(async () => {
+            try {
+                const adminOrders = await getAdminOrdersForLocation(
+                    date.toISOString().slice(0, 10),
+                    user.location!
+                );
+
+                // Check if any admin orders have changed
+                setRows((current) => {
+                    const hasChanges = Object.keys(adminOrders).some(skuName => {
+                        const currentRow = current.find(r => r.name === skuName);
+                        return currentRow && (adminOrders[skuName] || 0) !== (currentRow.sku || 0);
+                    });
+
+                    if (hasChanges) {
+                        return current.map((r) => {
+                            const adminOrderValue = adminOrders[r.name] || 0;
+                            if (adminOrderValue > 0 && adminOrderValue !== r.sku) {
+                                const updatedRow = { ...r, sku: adminOrderValue };
+                                return recalculateRowAmounts(updatedRow, dbRatesRef.current);
+                            }
+                            return r;
+                        });
+                    }
+                    return current;
+                });
+            } catch (error) {
+                console.error('Failed to check admin orders:', error);
+            }
+        }, 5000); // Check every 5 seconds
+
+        return () => clearInterval(interval);
+    }, [user?.location, date]);
+
+    const totals = useMemo(() => {
+        const sumMain = (k: keyof Line) => mainRows.reduce((s, r) => s + (Number((r as any)[k]) || 0), 0);
+        const sumExtra = (k: keyof Line) => extraRows.reduce((s, r) => s + (Number((r as any)[k]) || 0), 0);
+        return {
+            sku: sumMain('sku'),
+            mr: sumMain('mr'),
+            fr: sumMain('fr'),
+            sale: sumMain('sale'),
+            amount: sumMain('amount'),
+            extraAmount: sumExtra('amount'),
+        };
+    }, [rows, mainRows, extraRows]);
+
+    const [prevBalance, setPrevBalance] = useState<number>(0);
+    const [cash, setCash] = useState<number>(0);
+    const [online, setOnline] = useState<number>(0);
+    const todaysAmount = Math.round(totals.amount + totals.extraAmount);
+    const totalBalance = Math.round(prevBalance + todaysAmount);
+    const remainingBalance = totalBalance - (cash + online);
+
+    function handleChange(rowIndex: number, key: string, text: string) {
+        setRows((prev) => {
+            const next = [...prev];
+            const row = { ...next[rowIndex] } as any;
+            // numeric assignment for relevant fields
+            if (key === '__openModal') {
+                setModalRow(next[rowIndex] as any);
+                setModalIndex(rowIndex);
+                setCurrentSkuIndex(rowIndex);
+            } else if (['sku', 'mr', 'fr'].includes(key)) {
+                row[key] = Number(text) || 0;
+            } else if (key === 'order' || key === 'name') {
+                row[key] = text;
+            }
+            // compute derived fields using helper function - use ref to get latest dbRates
+            const currentDbRates = dbRatesRef.current;
+            const recalculated = recalculateRowAmounts(row, currentDbRates);
+            next[rowIndex] = recalculated;
+            return next;
+        });
+    }
+
+    // Excel-like navigation: move to next row when Enter is pressed
+    function handleEnterPress(rowIndex: number, columnIndex: number) {
+        const nextRowIndex = rowIndex + 1;
+        if (nextRowIndex < mainRows.length + extraRows.length) {
+            // Logic to focus next row's cell could be implemented if refs are managed adequately
+            // For now, simpler implementation is just close keyboard or do nothing
+            // because strict ref management for 100+ inputs can be laggy in RN without optimization
+        }
+    }
+
+    return (
+        <SafeAreaView style={styles.container}>
+            <StatusBar style="light" />
+            <LinearGradient colors={["#3b82f6", "#1d4ed8"]} style={styles.background}>
+                {/* Header Card */}
+                <View style={styles.headerDashboard}>
+                    <View style={styles.headerRow}>
+                        <View>
+                            <Text style={styles.welcomeText}>Hello, {user?.username}</Text>
+                            <Text style={styles.locationText}>{user?.location || 'No Location'}</Text>
+                        </View>
+                        <Pressable onPress={logout} style={styles.logoutBtn}>
+                            <Feather name="log-out" size={18} color="#fff" />
+                        </Pressable>
+                    </View>
+
+                    <View style={styles.dateControlRow}>
+                        <Pressable onPress={() => setShowPicker(true)} style={styles.dateBadge}>
+                            <Feather name="calendar" size={16} color="#2563eb" />
+                            <Text style={styles.dateText}>{date.toLocaleDateString()}</Text>
+                        </Pressable>
+                        <View style={styles.dayBadge}>
+                            <Text style={styles.dayText}>{getDayOfWeek(date)}</Text>
+                        </View>
+                    </View>
+
+                    {showPicker && (
+                        <DateTimePicker
+                            value={date}
+                            mode="date"
+                            onChange={(e: any, d?: Date) => {
+                                setShowPicker(false);
+                                if (d) setDate(d);
+                            }}
+                        />
+                    )}
+                </View>
+
+                {/* Main Content Area */}
+                <KeyboardAvoidingView
+                    style={styles.keyboardAvoidingView}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
+                    <ScrollView
+                        ref={mainContentScrollRef}
+                        style={styles.mainScrollView}
+                        contentContainerStyle={styles.scrollContent}
+                        keyboardShouldPersistTaps="handled"
+                        showsVerticalScrollIndicator={false}
+                    >
+                        {/* Grid Section */}
+                        <View style={styles.gridContainer}>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{ paddingRight: 20 }}
+                            >
+                                <View>
+                                    <GridHeader columns={COLUMNS} />
+                                    <View style={styles.rowsContainer}>
+                                        {/* Main Rows */}
+                                        {mainRows.map((row, idx) => {
+                                            const originalIndex = rows.findIndex(r => r.name === row.name);
+                                            return (
+                                                <GridRow
+                                                    key={row.name + idx}
+                                                    columns={COLUMNS}
+                                                    row={row as any}
+                                                    rowIndex={originalIndex}
+                                                    onChange={(key, val) => handleChange(originalIndex, key, val)}
+                                                    onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
+                                                />
+                                            );
+                                        })}
+
+                                        {/* Main Totals */}
+                                        <View style={styles.totalsRow}>
+                                            <Text style={styles.totalsLabel}>Total</Text>
+                                            <Text style={styles.totalsValue}>{totals.sku}</Text>
+                                            <Text style={styles.totalsValue}>{totals.mr}</Text>
+                                            <Text style={styles.totalsValue}>{totals.fr}</Text>
+                                            <Text style={styles.totalsValue}>{totals.sale}</Text>
+                                            <Text style={[styles.totalsValue, { color: '#059669', width: 90 }]}>{totals.amount.toFixed(3)}</Text>
+                                            <View style={{ width: 60 }} />
+                                        </View>
+
+                                        {/* Extra Rows Section */}
+                                        {extraRows.length > 0 && (
+                                            <>
+                                                <View style={styles.divider} />
+                                                <View style={styles.extraHeader}>
+                                                    <Text style={styles.extraHeaderText}>Extra Items</Text>
+                                                </View>
+                                                {extraRows.map((row, idx) => {
+                                                    const originalIndex = rows.findIndex(r => r.name === row.name);
+                                                    return (
+                                                        <GridRow
+                                                            key={row.name + idx}
+                                                            columns={COLUMNS}
+                                                            row={row as any}
+                                                            rowIndex={originalIndex + 1000} // Offset strictly for zebra viz
+                                                            onChange={(key, val) => handleChange(originalIndex, key, val)}
+                                                            onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
+                                                        />
+                                                    );
+                                                })}
+                                                {/* Grand Total */}
+                                                <View style={styles.grandTotalRow}>
+                                                    <Text style={styles.grandTotalLabel}>Grand Total</Text>
+                                                    <Text style={styles.grandTotalValue}>{(totals.amount + totals.extraAmount).toFixed(3)}</Text>
+                                                </View>
+                                            </>
+                                        )}
+                                    </View>
+                                </View>
+                            </ScrollView>
+                        </View>
+
+                        {/* Payment DashboardCard */}
+                        <View style={styles.paymentCard}>
+                            <View style={styles.paymentHeader}>
+                                <FontAwesome5 name="cash-register" size={20} color="#64748b" />
+                                <Text style={styles.paymentTitle}>Payment Summary</Text>
+                            </View>
+
+                            <View style={styles.paymentGrid}>
+                                <View style={styles.paymentCol}>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Today's Amount</Text>
+                                        <View style={[styles.paymentValueBox, { backgroundColor: '#f0f9ff', borderColor: '#bae6fd' }]}>
+                                            <Text style={[styles.paymentValueText, { color: '#0284c7' }]}>{todaysAmount}</Text>
+                                        </View>
+                                    </View>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Previous Balance</Text>
+                                        <TextInput
+                                            value={String(prevBalance)}
+                                            onChangeText={(t) => setPrevBalance(Math.round(Number(t) || 0))}
+                                            keyboardType="numeric"
+                                            style={[styles.paymentInput, { color: '#d97706', backgroundColor: '#fffbeb' }]}
+                                        />
+                                    </View>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Total Balance</Text>
+                                        <View style={[styles.paymentValueBox, { backgroundColor: '#fef2f2', borderColor: '#fecaca' }]}>
+                                            <Text style={[styles.paymentValueText, { color: '#dc2626' }]}>{totalBalance}</Text>
+                                        </View>
+                                    </View>
+                                </View>
+
+                                <View style={styles.paymentDivider} />
+
+                                <View style={styles.paymentCol}>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Cash Paid</Text>
+                                        <TextInput
+                                            value={String(cash)}
+                                            onChangeText={(t) => setCash(Math.round(Number(t) || 0))}
+                                            keyboardType="numeric"
+                                            style={[styles.paymentInput, { color: '#16a34a', backgroundColor: '#f0fdf4' }]}
+                                        />
+                                    </View>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Online Paid</Text>
+                                        <TextInput
+                                            value={String(online)}
+                                            onChangeText={(t) => setOnline(Math.round(Number(t) || 0))}
+                                            keyboardType="numeric"
+                                            style={[styles.paymentInput, { color: '#16a34a', backgroundColor: '#f0fdf4' }]}
+                                        />
+                                    </View>
+                                    <View style={styles.paymentGroup}>
+                                        <Text style={styles.paymentLabel}>Remaining Due</Text>
+                                        <View style={[styles.paymentValueBox, { backgroundColor: '#fef2f2', borderColor: '#ef4444', borderStyle: 'dashed' }]}>
+                                            <Text style={[styles.paymentValueText, { color: '#ef4444', fontWeight: '800' }]}>{remainingBalance}</Text>
+                                        </View>
+                                    </View>
+                                </View>
+                            </View>
+                        </View>
+
+                        {/* Submit Button */}
+                        <Pressable
+                            onPress={async () => {
+                                if (!user || isSubmitting) return;
+
+                                setIsSubmitting(true);
+                                setSubmitSuccess(false);
+
+                                try {
+                                    const forDate = date.toISOString().slice(0, 10);
+                                    const dayOfWeek = getDayOfWeek(date);
+                                    await insertSubmission({
+                                        userId: user.id,
+                                        location: user.role === 'worker' ? user.location ?? null : null,
+                                        forDate,
+                                        dayOfWeek,
+                                        Totals: { sku: totals.sku, mr: totals.mr, fr: totals.fr, sale: totals.sale, amount: todaysAmount },
+                                        Payments: { cash, online, previousBalance: prevBalance, totalDue: totalBalance, remainingDue: remainingBalance },
+                                        Lines: rows.map(r => ({ name: r.name, sku: r.sku, mr: r.mr, fr: r.fr, delbRate: r.delbRate, dbRate: dbRates[r.name] || 0, sale: r.sale, amount: r.amount, order: r.order })),
+                                    });
+
+                                    setSubmitSuccess(true);
+                                    setTimeout(() => {
+                                        setSubmitSuccess(false);
+                                    }, 2000);
+
+                                } catch (error) {
+                                    console.error('Failed to submit:', error);
+                                } finally {
+                                    setIsSubmitting(false);
+                                }
+                            }}
+                            style={[
+                                styles.submitBtn,
+                                isSubmitting && styles.submitBtnLoading,
+                                submitSuccess && styles.submitBtnSuccess
+                            ]}
+                            disabled={isSubmitting}
+                        >
+                            <Feather name={submitSuccess ? "check-circle" : "send"} size={20} color="white" style={{ marginRight: 8 }} />
+                            <Text style={styles.submitText}>
+                                {isSubmitting ? 'SENDING...' : submitSuccess ? 'SUBMITTED' : 'SUBMIT REPORT'}
+                            </Text>
+                        </Pressable>
+
+                        <View style={{ height: 40 }} />
+                    </ScrollView>
+                </KeyboardAvoidingView>
+
+                {/* Modal Logic preserved exactly as before but with updated image handling if needed */}
+                <Modal visible={!!modalRow} transparent animationType="fade" onRequestClose={() => { setModalRow(null); setModalIndex(null); }}>
+                    <KeyboardAvoidingView
+                        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' }}
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    >
+                        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: isKeyboardVisible ? 'flex-start' : 'center', padding: isKeyboardVisible ? 16 : 0 }}>
+                            <View style={[styles.modalCard, !isKeyboardVisible && { height: '100%', borderRadius: 0 }]}>
+                                <View style={styles.modalHeader}>
+                                    <Text style={styles.modalTitle}>{rows[currentSkuIndex]?.name}</Text>
+                                    <Pressable onPress={() => { setModalRow(null); setModalIndex(null); }}>
+                                        <Feather name="x" size={24} color="#64748b" />
+                                    </Pressable>
+                                </View>
+
+                                <View style={styles.modalBody}>
+                                    <View style={[styles.modalImageContainer, !isKeyboardVisible && { flex: 0.7, marginBottom: 0, justifyContent: 'center' }]}>
+                                        <ImageBackground
+                                            source={getSkuImage(rows[currentSkuIndex]?.name)}
+                                            resizeMode="contain"
+                                            style={{ width: '100%', height: isKeyboardVisible ? 100 : '100%' }}
+                                        />
+                                    </View>
+
+                                    <View style={[styles.modalInputs, !isKeyboardVisible && { flex: 0.3, justifyContent: 'center' }]}>
+                                        <View style={styles.modalInputGroup}>
+                                            <Text style={styles.modalLabel}>SKU</Text>
+                                            <TextInput
+                                                value={String(rows[currentSkuIndex]?.sku || 0)}
+                                                onChangeText={(t) => handleChange(currentSkuIndex, 'sku', t)}
+                                                keyboardType="numeric"
+                                                style={styles.modalInput}
+                                                autoFocus
+                                            />
+                                        </View>
+                                        <View style={styles.modalInputGroup}>
+                                            <Text style={[styles.modalLabel, { color: '#dc2626' }]}>MR</Text>
+                                            <TextInput
+                                                value={String(rows[currentSkuIndex]?.mr || 0)}
+                                                onChangeText={(t) => handleChange(currentSkuIndex, 'mr', t)}
+                                                keyboardType="numeric"
+                                                style={[styles.modalInput, { borderColor: '#fecaca', color: '#dc2626' }]}
+                                            />
+                                        </View>
+                                        <View style={styles.modalInputGroup}>
+                                            <Text style={styles.modalLabel}>FR</Text>
+                                            <TextInput
+                                                value={String(rows[currentSkuIndex]?.fr || 0)}
+                                                onChangeText={(t) => handleChange(currentSkuIndex, 'fr', t)}
+                                                keyboardType="numeric"
+                                                style={styles.modalInput}
+                                            />
+                                        </View>
+                                        <View style={styles.modalInputGroup}>
+                                            <Text style={styles.modalLabel}>ORDER</Text>
+                                            <TextInput
+                                                value={rows[currentSkuIndex]?.order || ''}
+                                                onChangeText={(t) => handleChange(currentSkuIndex, 'order', t)}
+                                                keyboardType="numeric"
+                                                style={[styles.modalInput, { borderColor: '#fcd34d', color: '#d97706' }]}
+                                            />
+                                        </View>
+                                        <View style={styles.modalInputGroup}>
+                                            <Text style={[styles.modalLabel, { color: '#059669' }]}>AMT</Text>
+                                            <TextInput
+                                                value={String(rows[currentSkuIndex]?.amount || 0)}
+                                                editable={false}
+                                                style={[styles.modalInput, { backgroundColor: '#f0fdf4', color: '#059669', borderColor: '#bbf7d0' }]}
+                                            />
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.modalFooter}>
+                                        <Pressable onPress={goToPrevious} style={styles.modalNavBtn}>
+                                            <Feather name="chevron-left" size={24} color="white" />
+                                        </Pressable>
+                                        <Text style={styles.modalCounter}>{currentSkuIndex + 1} / {rows.length}</Text>
+                                        <Pressable onPress={goToNext} style={styles.modalNavBtn}>
+                                            <Feather name="chevron-right" size={24} color="white" />
+                                        </Pressable>
+                                    </View>
+                                </View>
+                            </View>
+                        </ScrollView>
+                    </KeyboardAvoidingView>
+                </Modal>
+            </LinearGradient>
+        </SafeAreaView >
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1 },
+    background: { flex: 1 },
+    headerDashboard: {
+        paddingTop: Platform.OS === 'android' ? 40 : 10, // Adjust for status bar
+        paddingHorizontal: 20,
+        paddingBottom: 20,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 16,
+    },
+    welcomeText: {
+        fontSize: 24,
+        fontWeight: 'bold',
+        color: 'white',
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    locationText: {
+        fontSize: 14,
+        color: 'rgba(255,255,255,0.8)',
+        fontFamily: 'PlusJakartaSans_500Medium',
+    },
+    logoutBtn: {
+        padding: 10,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderRadius: 12,
+    },
+    dateControlRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    dateBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'white',
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 20,
+        gap: 8,
+    },
+    dateText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#0f172a',
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+    },
+    dayBadge: {
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderRadius: 20,
+    },
+    dayText: {
+        color: 'white',
+        fontWeight: '600',
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+    },
+    keyboardAvoidingView: {
+        flex: 1,
+        backgroundColor: '#f8fafc',
+        borderTopLeftRadius: 30,
+        borderTopRightRadius: 30,
+        overflow: 'hidden',
+    },
+    mainScrollView: {
+        flex: 1,
+    },
+    scrollContent: {
+        paddingVertical: 24,
+    },
+    gridContainer: {
+        marginBottom: 24,
+        paddingLeft: 20, // Add padding to align with design
+    },
+    rowsContainer: {
+        backgroundColor: 'white',
+        borderBottomLeftRadius: 12,
+        borderBottomRightRadius: 12,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+        borderTopWidth: 0,
+        minWidth: 500, // Ensure minimum width
+    },
+    totalsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        height: 48,
+        backgroundColor: '#f1f5f9',
+        borderTopWidth: 2,
+        borderColor: '#cbd5e1',
+    },
+    totalsLabel: {
+        width: 150, // width of First + Second col roughly (90 + 60)
+        paddingHorizontal: 8,
+        fontWeight: '700',
+        fontSize: 14,
+        color: '#334155',
+        textAlign: 'right',
+    },
+    totalsValue: {
+        width: 60, // Match column widths
+        textAlign: 'right',
+        paddingHorizontal: 8,
+        fontWeight: '700',
+        fontSize: 13,
+        color: '#334155',
+    },
+    divider: { height: 16, backgroundColor: '#f8fafc', borderBottomWidth: 1, borderTopWidth: 1, borderColor: '#e2e8f0' },
+    extraHeader: {
+        padding: 8,
+        backgroundColor: '#e0f2fe',
+        alignItems: 'center',
+    },
+    extraHeaderText: {
+        color: '#0284c7',
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        fontSize: 12,
+    },
+    grandTotalRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        padding: 16,
+        backgroundColor: '#ecfdf5',
+        borderTopWidth: 1,
+        borderColor: '#10b981',
+    },
+    grandTotalLabel: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#059669',
+        marginRight: 16,
+    },
+    grandTotalValue: {
+        fontSize: 20,
+        fontWeight: '800',
+        color: '#059669',
+    },
+    paymentCard: {
+        marginHorizontal: 20,
+        backgroundColor: 'white',
+        borderRadius: 24,
+        padding: 20,
+        shadowColor: '#64748b',
+        shadowOpacity: 0.1,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 4,
+        marginBottom: 24,
+    },
+    paymentHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 20,
+        paddingBottom: 16,
+        borderBottomWidth: 1,
+        borderColor: '#f1f5f9',
+    },
+    paymentTitle: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#334155',
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    paymentGrid: {
+        flexDirection: 'row',
+        gap: 16,
+    },
+    paymentCol: {
+        flex: 1,
+        gap: 16,
+    },
+    paymentDivider: {
+        width: 1,
+        backgroundColor: '#e2e8f0',
+    },
+    paymentGroup: {
+        gap: 6,
+    },
+    paymentLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#64748b',
+        textTransform: 'uppercase',
+    },
+    paymentValueBox: {
+        padding: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        alignItems: 'flex-end',
+    },
+    paymentValueText: {
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    paymentInput: {
+        padding: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+        fontSize: 16,
+        fontWeight: '700',
+        textAlign: 'right',
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    submitBtn: {
+        marginHorizontal: 20,
+        backgroundColor: '#2563eb',
+        paddingVertical: 18,
+        borderRadius: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#2563eb',
+        shadowOpacity: 0.4,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 8,
+    },
+    submitBtnLoading: {
+        backgroundColor: '#93c5fd',
+        shadowOpacity: 0.1,
+    },
+    submitBtnSuccess: {
+        backgroundColor: '#10b981',
+        shadowColor: '#10b981',
+    },
+    submitText: {
+        color: 'white',
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        letterSpacing: 0.5,
+    },
+    // Modal Styles
+    modalCard: {
+        backgroundColor: 'white',
+        borderRadius: 24,
+        overflow: 'hidden',
+    },
+    modalHeader: {
+        padding: 16,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        borderBottomWidth: 1,
+        borderColor: '#f1f5f9',
+    },
+    modalTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a' },
+    modalBody: { padding: 20, flex: 1 },
+    modalImageContainer: { marginBottom: 20, alignItems: 'center' },
+    modalInputs: { gap: 16 },
+    modalInputGroup: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    modalLabel: { fontSize: 18, fontWeight: '600', color: '#64748b' },
+    modalInput: {
+        borderWidth: 1,
+        borderColor: '#cbd5e1',
+        borderRadius: 12,
+        width: 120,
+        height: 50,
+        fontSize: 20,
+        textAlign: 'center',
+        fontWeight: '700',
+        color: '#0f172a',
+    },
+    modalFooter: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginTop: 30,
+    },
+    modalNavBtn: {
+        backgroundColor: '#3b82f6',
+        width: 50,
+        height: 50,
+        borderRadius: 25,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalCounter: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: '#64748b',
+    },
+});
