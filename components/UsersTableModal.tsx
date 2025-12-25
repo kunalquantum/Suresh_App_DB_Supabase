@@ -24,8 +24,13 @@ export function UsersTableModal({ visible, onClose }: Props) {
 		try {
 			const allUsers = await getAllUsers();
 			setUsers(allUsers);
+			setUsers(allUsers);
 		} catch (error) {
-			console.error('Error loading users:', error);
+			console.error('Error loading users:', JSON.stringify(error, null, 2));
+			if (error instanceof Error) {
+				console.error('Error message:', error.message);
+				console.error('Error stack:', error.stack);
+			}
 		} finally {
 			setLoading(false);
 		}

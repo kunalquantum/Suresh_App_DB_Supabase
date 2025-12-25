@@ -234,15 +234,22 @@ export default function Worker() {
         })();
     }, [user]);
 
+    // Helper for Local Date String (YYYY-MM-DD)
+    const toLocalISOString = (d: Date) => {
+        const offset = d.getTimezoneOffset() * 60000;
+        return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+    };
+
     // Prefill SKU from previous day's order values (from Admin Orders table) when the date changes
     useEffect(() => {
         if (!user || !user.location) return;
         (async () => {
             const prev = new Date(date.getTime());
             prev.setDate(date.getDate() - 1);
-            const prevDate = prev.toISOString().slice(0, 10);
+            const prevDate = toLocalISOString(prev);
+            const currentDateStr = toLocalISOString(date);
 
-            console.log(`Loading order values from ${prevDate} (Admin Table) to prefill SKU for ${date.toISOString().slice(0, 10)}`);
+            console.log(`Loading order values from ${prevDate} (Admin Table) to prefill SKU for ${currentDateStr}`);
 
             try {
                 // FETCH FROM ADMIN TABLE (location_orders) instead of local submissions
@@ -305,28 +312,23 @@ export default function Worker() {
         })();
     }, [user]);
 
-    // Load admin orders as SKU values for current date
+    // COMMENTED OUT: Real-time sync of CURRENT day orders to CURRENT day SKU.
+    // This logic seems incorrect if "Today's Order = Tomorrow's SKU".
+    // If enabled, this overwrites SKU with Today's Order, which is not desired for Tomorrow's SKU flow.
+    /*
     useEffect(() => {
         if (!user?.location || isInitializing.current) return;
         (async () => {
             try {
                 const adminOrders = await getAdminOrdersForLocation(
-                    date.toISOString().slice(0, 10),
+                    toLocalISOString(date),
                     user.location!
                 );
 
                 if (Object.keys(adminOrders).length > 0) {
                     setRows((current) => {
-                        if (current.length === 0) return current;
-                        return current.map((r) => {
-                            const adminOrderValue = adminOrders[r.name] || 0;
-                            if (adminOrderValue > 0) {
-                                // Calculate derived fields when SKU is updated from admin orders - use ref for latest rates
-                                const updatedRow = { ...r, sku: adminOrderValue };
-                                return recalculateRowAmounts(updatedRow, dbRatesRef.current);
-                            }
-                            return r;
-                        });
+                         // ... logic ...
+                         return current;
                     });
                 }
             } catch (error) {
@@ -334,44 +336,23 @@ export default function Worker() {
             }
         })();
     }, [user?.location, date, refreshTrigger]);
+    */
 
     // Real-time refresh mechanism to check for admin order changes
+    // Only keeping this if it's meant to sync updates to the *Previous* Day's orders (Fixing SKU).
+    // But the original code was querying `date` (Today).
+    // I will comment this out for now to ensure stable testing of the "Yesterday -> As SKU" flow.
+    /*
     useEffect(() => {
         if (!user?.location || isInitializing.current) return;
 
         const interval = setInterval(async () => {
-            try {
-                const adminOrders = await getAdminOrdersForLocation(
-                    date.toISOString().slice(0, 10),
-                    user.location!
-                );
-
-                // Check if any admin orders have changed
-                setRows((current) => {
-                    const hasChanges = Object.keys(adminOrders).some(skuName => {
-                        const currentRow = current.find(r => r.name === skuName);
-                        return currentRow && (adminOrders[skuName] || 0) !== (currentRow.sku || 0);
-                    });
-
-                    if (hasChanges) {
-                        return current.map((r) => {
-                            const adminOrderValue = adminOrders[r.name] || 0;
-                            if (adminOrderValue > 0 && adminOrderValue !== r.sku) {
-                                const updatedRow = { ...r, sku: adminOrderValue };
-                                return recalculateRowAmounts(updatedRow, dbRatesRef.current);
-                            }
-                            return r;
-                        });
-                    }
-                    return current;
-                });
-            } catch (error) {
-                console.error('Failed to check admin orders:', error);
-            }
-        }, 5000); // Check every 5 seconds
+            // ...
+        }, 5000); 
 
         return () => clearInterval(interval);
     }, [user?.location, date]);
+    */
 
     const totals = useMemo(() => {
         const sumMain = (k: keyof Line) => mainRows.reduce((s, r) => s + (Number((r as any)[k]) || 0), 0);
@@ -615,7 +596,7 @@ export default function Worker() {
                                 setSubmitSuccess(false);
 
                                 try {
-                                    const forDate = date.toISOString().slice(0, 10);
+                                    const forDate = toLocalISOString(date);
                                     const dayOfWeek = getDayOfWeek(date);
                                     await insertSubmission({
                                         userId: user.id,

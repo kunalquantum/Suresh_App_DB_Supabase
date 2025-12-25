@@ -15,7 +15,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { LabeledInput } from '../components/ui/LabeledInput';
 import { getWorkers, getWorkerDetails, updateUserLocation, deleteUser } from '../repositories/users';
 import { getSkuSequence, getWorkerRates, setWorkerRate, setSkuSequence, setWorkerDbRate, getWorkerDbRates, applyRateToAllWorkers, applyDbRateToAllWorkers, getWorkerMrp, setWorkerMrp, applyMrpToAllWorkers, getWorkerAwRates, setWorkerAwRate, applyAwRateToAllWorkers } from '../repositories/rates';
-import { saveMainTableData, loadMainTableData, type MainTableData } from '../repositories/mainTable';
+import { saveMainTableData, loadMainTableData, saveAllMainTableData, type MainTableData } from '../repositories/mainTable';
 import { useAuth } from '../auth/AuthContext';
 
 type Line = {

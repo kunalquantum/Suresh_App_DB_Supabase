@@ -778,7 +778,7 @@ export async function fetchLocationOrdersForDate(
     const { data } = await supabase
         .from('location_orders')
         .select('*')
-        .eq('date', forDate);
+        .eq('for_date', forDate);
     return (data || []) as any;
 }
 
@@ -804,7 +804,7 @@ export async function updateLocationOrder(
         await supabase
             .from('location_orders')
             .insert({
-                date: forDate,
+                for_date: forDate,
                 sku_name: skuName,
                 [locationColumn]: orderValue
             });
