@@ -103,6 +103,42 @@ export async function getSubmissionLinesForDate(
     }));
 }
 
+export async function fetchLastSubmissionLines(userId: number, location?: string | null): Promise<Array<{ name: string; ordering: string | null }>> {
+    // Perform a joined query (nested select) to get the latest submission's lines
+    // We strictly filter by user_id. If location is provided, we sort of filter by it
+    // but typically we just want the *latest* submission for this user provided it matches the location context if relevant.
+    // The user's SQL suggested joining on location. 
+    // We will attempt to find the last submission for this user, optionally filtering by submission location if typically expected.
+
+    let query = supabase
+        .from('submissions')
+        .select(`
+            id,
+            submission_lines (
+                name,
+                ordering
+            )
+        `)
+        .eq('user_id', userId);
+
+    // If location provided, ensure we get orders from that location context
+    if (location) {
+        query = query.eq('location', location);
+    }
+
+    const { data: submission } = await query
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (!submission || !submission.submission_lines) return [];
+
+    return submission.submission_lines.map((sl: any) => ({
+        name: sl.name,
+        ordering: sl.ordering
+    }));
+}
+
 export async function findSubmissionId(
     userId: number,
     forDate: string
@@ -608,12 +644,12 @@ export async function upsertOrderTotal(
     const { error } = await supabase
         .from('order_totals')
         .upsert({
-            for_date: forDate,
+            date: forDate,
             day_of_week: dayOfWeek,
             name,
             total_qty: totalQty,
             carryover
-        }, { onConflict: 'for_date, name' });
+        }, { onConflict: 'date, name' });
 
     if (error) throw error;
 }
@@ -626,7 +662,7 @@ export async function getCarryoverForDate(forDate: string): Promise<Record<strin
     const { data } = await supabase
         .from('order_totals')
         .select('name, carryover')
-        .eq('for_date', y);
+        .eq('date', y);
 
     const map: Record<string, number> = {};
     if (data) {
@@ -639,7 +675,7 @@ export async function fetchOrderTotalsByDate(forDate: string): Promise<Record<st
     const { data } = await supabase
         .from('order_totals')
         .select('name, total_qty')
-        .eq('for_date', forDate);
+        .eq('date', forDate);
 
     const map: Record<string, number> = {};
     if (data) {
@@ -656,14 +692,14 @@ export async function getYesterdayRemarkPlusData(): Promise<Record<string, numbe
 
     const { data } = await supabase
         .from('remark_plus_data')
-        .select('sku_name, remark_plus_value')
+        .select('sku_name, plus_data')
         .eq('date', yesterdayDate)
-        .gt('remark_plus_value', 0);
+        .gt('plus_data', 0);
 
     const remarkPlusData: Record<string, number> = {};
     if (data) {
         data.forEach((row: any) => {
-            remarkPlusData[row.sku_name] = Number(row.remark_plus_value);
+            remarkPlusData[row.sku_name] = Number(row.plus_data);
         });
     }
     return remarkPlusData;

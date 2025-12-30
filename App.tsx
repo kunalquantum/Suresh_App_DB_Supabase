@@ -56,26 +56,21 @@ export default function App() {
     const t = setTimeout(() => setShowBrand(false), 1200);
     return () => clearTimeout(t);
   }, []);
+
   if (!fontsLoaded) {
-    return (
-      <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#fff' }}>
-        <View style={{ flex: 1, backgroundColor: '#fff' }} />
-      </GestureHandlerRootView>
-    );
+    return null;
   }
-  if (showBrand) {
-    return (
-      <GestureHandlerRootView style={styles.container}>
-        <BrandSplash />
-      </GestureHandlerRootView>
-    );
-  }
+
   return (
     <GestureHandlerRootView style={styles.container}>
-      <AuthProvider>
-        <Root />
-      </AuthProvider>
-      <StatusBar style="auto" />
+      {showBrand ? (
+        <BrandSplash />
+      ) : (
+        <AuthProvider>
+          <Root />
+          <StatusBar style="auto" />
+        </AuthProvider>
+      )}
     </GestureHandlerRootView>
   );
 }

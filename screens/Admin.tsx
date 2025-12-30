@@ -12,6 +12,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { useCallback } from 'react';
 import { LabeledInput } from '../components/ui/LabeledInput';
 import { getWorkers, getWorkerDetails, updateUserLocation, deleteUser } from '../repositories/users';
 import { getSkuSequence, getWorkerRates, setWorkerRate, setSkuSequence, setWorkerDbRate, getWorkerDbRates, applyRateToAllWorkers, applyDbRateToAllWorkers, getWorkerMrp, setWorkerMrp, applyMrpToAllWorkers, getWorkerAwRates, setWorkerAwRate, applyAwRateToAllWorkers } from '../repositories/rates';
@@ -36,7 +37,7 @@ const PRICING_COLUMNS = [
 ];
 
 const DEFAULT_SKUS: string[] = [
-    'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUM 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
+    'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'WW 250', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUN 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
 ];
 
 // Main pricing table
@@ -58,13 +59,14 @@ export function AdminMain() {
             'MD 200': { jali: 42, jaliQua: 0 },
             'MG 400': { jali: 24, jaliQua: 0 },
             'WW 450': { jali: 24, jaliQua: 0 },
+            'WW 250': { jali: 24, jaliQua: 0 },
             'H SLICE 450': { jali: 15, jaliQua: 0 },
             '600 GM': { jali: 14, jaliQua: 0 },
             'BR 200': { jali: 48, jaliQua: 0 },
             'POP 250': { jali: 20, jaliQua: 0 },
             'MG 200': { jali: 24, jaliQua: 0 },
             'ATTA 400': { jali: 24, jaliQua: 0 },
-            'BUM 70': { jali: 20, jaliQua: 0 },
+            'BUN 70': { jali: 20, jaliQua: 0 },
             'A.KULCHA': { jali: 9, jaliQua: 0 },
             'M.KULCHA': { jali: 9, jaliQua: 0 },
             'BUR 200': { jali: 6, jaliQua: 0 },
@@ -182,7 +184,7 @@ export function AdminMain() {
         return { jali, jaliQua, totalQua, previousQua, extraJali, extraJaliQua, extraTotalQua, extraPreviousQua };
     }, [mainRows, extraRows]);
 
-    async function handleChange(rowIndex: number, key: string, text: string) {
+    const handleChange = useCallback((rowIndex: number, key: string, text: string) => {
         setRows((prev) => {
             const next = [...prev];
             const row = { ...next[rowIndex] } as any;
@@ -208,7 +210,7 @@ export function AdminMain() {
 
             return next;
         });
-    }
+    }, []);
 
     // Excel-like navigation: move to next row when Enter is pressed
     function handleEnterPress(rowIndex: number, columnIndex: number) {
@@ -245,9 +247,9 @@ export function AdminMain() {
             <KeyboardAvoidingView
                 style={styles.gridArea}
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 80}
             >
-                <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12 }} keyboardShouldPersistTaps="handled">
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 300 }} keyboardShouldPersistTaps="handled">
                     {/* Main Products Section */}
                     <ScrollView
                         ref={mainScrollRef}
@@ -270,7 +272,8 @@ export function AdminMain() {
                                                 columns={visibleColumns}
                                                 row={{ ...row, sr: idx + 1 } as any}
                                                 rowIndex={actualIndex}
-                                                onChange={(key, val) => handleChange(actualIndex, key, val)}
+                                                onChange={() => { }} // Deprecated but required by types
+                                                onCellChange={handleChange}
                                                 onEnterPress={(columnIndex) => handleEnterPress(actualIndex, columnIndex)}
                                             />
                                         );
@@ -316,7 +319,8 @@ export function AdminMain() {
                                                         columns={visibleColumns}
                                                         row={{ ...row, sr: idx + 1 } as any}
                                                         rowIndex={actualIndex}
-                                                        onChange={(key, val) => handleChange(actualIndex, key, val)}
+                                                        onChange={() => { }} // Deprecated but required by types
+                                                        onCellChange={handleChange}
                                                         onEnterPress={(columnIndex) => handleEnterPress(actualIndex, columnIndex)}
                                                     />
                                                 );
@@ -461,7 +465,7 @@ export function AdminOrders() {
         ];
     }, []);
 
-    function recomputeRemark(row: any) {
+    const recomputeRemark = useCallback((row: any) => {
         // Calculate total orders from all location columns
         const locationColumns = ['prabhadevi_1', 'prabhadevi_2', 'parel', 'saat_rasta', 'sea_face', 'worli_bdd', 'worli_mix', 'matunga', 'mahim', 'koli_wada'];
         const locationOrders = locationColumns.reduce((s, col) => s + (Number(row[col]) || 0), 0);
@@ -530,9 +534,9 @@ export function AdminOrders() {
                 }
             }
         }
-    }
+    }, []);
 
-    async function handleCellChange(rowIndex: number, key: string, text: string) {
+    const handleCellChange = useCallback(async (rowIndex: number, key: string, text: string) => {
         const locationColumns = ['previous_balance', 'prabhadevi_1', 'prabhadevi_2', 'parel', 'saat_rasta', 'sea_face', 'worli_bdd', 'worli_mix', 'matunga', 'mahim', 'koli_wada'];
         const isNumeric = locationColumns.includes(key);
         const nextVal = isNumeric ? (Number(text) || 0) : text;
@@ -545,42 +549,48 @@ export function AdminOrders() {
             const updated = { ...next[rowIndex], [key]: nextVal } as any;
             recomputeRemark(updated);
             next[rowIndex] = updated;
+
+            // Updated database logic moved inside setRows callback (executed immediately but async)
+            if (locationColumns.includes(key)) {
+                // Use the LOCALLY computed 'updated' row to avoid dependency on 'rows' state
+                (async () => {
+                    const r = updated;
+                    // Update the specific location column in location_orders table and sync to worker SKU
+                    if (key !== 'previous_balance') {
+                        const location = getLocationFromColumnKey(key);
+                        if (location) {
+                            await updateLocationOrderWithSync(forDate, r.name, location, Number(nextVal) || 0);
+                            console.log(`Updated ${r.name} for ${location}: ${nextVal} and synced to worker SKU`);
+                        } else {
+                            // Fallback to old method if location mapping fails
+                            await updateLocationOrder(forDate, r.name, key, Number(nextVal) || 0);
+                        }
+                    }
+
+                    // Also update the legacy order_totals for backward compatibility
+                    // We need to re-calc locationOrders from the 'updated' row
+                    const locCols = ['prabhadevi_1', 'prabhadevi_2', 'parel', 'saat_rasta', 'sea_face', 'worli_bdd', 'worli_mix', 'matunga', 'mahim', 'koli_wada'];
+                    const locationOrders = locCols.reduce((s, col) => s + (Number(r[col]) || 0), 0);
+
+                    await upsertOrderTotal(forDate, r.name, locationOrders, 0);
+
+                    // Store extra order for tomorrow's previous balance
+                    const totalQuantity = locationOrders + (Number(r.previous_balance) || 0);
+                    const jali = jaliDataRef.current[r.name] || 1;
+                    const extraOrder = jali > 0 ? totalQuantity % jali : 0;
+                    await storeExtraOrderForDate(forDate, r.name, extraOrder);
+
+                    // Store remark + data for tomorrow's main table previous column
+                    const remarkPlusData = jali > 0 ? locationOrders % jali : 0;
+                    if (remarkPlusData > 0) {
+                        await storeRemarkPlusDataForDate(forDate, r.name, remarkPlusData);
+                    }
+                })();
+            }
+
             return next;
         });
-
-        // Update database with new location orders
-        if (locationColumns.includes(key)) {
-            const r = rows[rowIndex] as any;
-
-            // Update the specific location column in location_orders table and sync to worker SKU
-            if (key !== 'previous_balance') {
-                const location = getLocationFromColumnKey(key);
-                if (location) {
-                    await updateLocationOrderWithSync(forDate, r.name, location, Number(nextVal) || 0);
-                    console.log(`Updated ${r.name} for ${location}: ${nextVal} and synced to worker SKU`);
-                } else {
-                    // Fallback to old method if location mapping fails
-                    await updateLocationOrder(forDate, r.name, key, Number(nextVal) || 0);
-                }
-            }
-
-            // Also update the legacy order_totals for backward compatibility
-            const locationOrders = locationColumns.filter(col => col !== 'previous_balance').reduce((s, col) => s + (Number(r[col]) || 0), 0);
-            await upsertOrderTotal(forDate, r.name, locationOrders, 0);
-
-            // Store extra order for tomorrow's previous balance
-            const totalQuantity = locationOrders + (Number(r.previous_balance) || 0);
-            const jali = jaliDataRef.current[r.name] || 1;
-            const extraOrder = jali > 0 ? totalQuantity % jali : 0;
-            await storeExtraOrderForDate(forDate, r.name, extraOrder);
-
-            // Store remark + data for tomorrow's main table previous column
-            const remarkPlusData = jali > 0 ? locationOrders % jali : 0;
-            if (remarkPlusData > 0) {
-                await storeRemarkPlusDataForDate(forDate, r.name, remarkPlusData);
-            }
-        }
-    }
+    }, [forDate, recomputeRemark]);
 
     const handleRowSelect = (rowIndex: number) => {
         setSelectedRowIndex(selectedRowIndex === rowIndex ? null : rowIndex);
@@ -658,20 +668,21 @@ export function AdminOrders() {
             <KeyboardAvoidingView
                 style={[styles.gridArea, { marginBottom: 200 }]}
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                keyboardVerticalOffset={0}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 80}
             >
                 <ScrollView horizontal bounces={false} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12 }}>
                     <View style={styles.sheetContainer}>
                         <GridHeader columns={dynamicColumns} />
                         <View style={{ flex: 1, maxHeight: 400 }}>
-                            <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+                            <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 300 }}>
                                 {rows.map((row, idx) => (
                                     <GridRow
                                         key={row.name + idx}
                                         columns={dynamicColumns}
                                         row={row as any}
                                         rowIndex={idx}
-                                        onChange={(key, val) => { void handleCellChange(idx, key, val); }}
+                                        onChange={() => { }} // Deprecated
+                                        onCellChange={handleCellChange}
                                         onEnterPress={(columnIndex) => handleEnterPress(idx, columnIndex)}
                                         onRowPress={() => handleRowSelect(idx)}
                                         isSelected={selectedRowIndex === idx}
@@ -1205,26 +1216,25 @@ function RatesSequenceTab() {
     const [loading, setLoading] = useState(true);
 
     const [mainTableData, setMainTableData] = useState<Record<string, MainTableData>>({});
+    const [applyAllRates, setApplyAllRates] = useState<Record<string, number>>({});
+
+    const userScrollOwner = useRef<'main' | 'extra' | null>(null);
 
     // Synchronized scrolling handlers
     const handleMainScroll = (event: any) => {
-        if (isScrolling.current) return;
+        if (userScrollOwner.current !== 'main') return;
         const scrollX = event.nativeEvent.contentOffset.x;
-        isScrolling.current = true;
         if (extraScrollRef.current) {
             extraScrollRef.current.scrollTo({ x: scrollX, animated: false });
         }
-        setTimeout(() => { isScrolling.current = false; }, 50);
     };
 
     const handleExtraScroll = (event: any) => {
-        if (isScrolling.current) return;
+        if (userScrollOwner.current !== 'extra') return;
         const scrollX = event.nativeEvent.contentOffset.x;
-        isScrolling.current = true;
         if (mainScrollRef.current) {
             mainScrollRef.current.scrollTo({ x: scrollX, animated: false });
         }
-        setTimeout(() => { isScrolling.current = false; }, 50);
     };
 
     useEffect(() => {
@@ -1239,6 +1249,25 @@ function RatesSequenceTab() {
             setSeq(await getSkuSequence());
             // Load Main Table Data (Jali, etc)
             const mtd = await loadMainTableData();
+
+            // Populate "Opening" (previous_qua) from Yesterday's Remark Plus Data
+            try {
+                const yesterdayData = await getYesterdayRemarkPlusData();
+                if (yesterdayData && Object.keys(yesterdayData).length > 0) {
+                    // Update mtd with yesterday's values
+                    Object.keys(mtd).forEach(key => {
+                        if (yesterdayData[key] !== undefined) {
+                            mtd[key].previous_qua = yesterdayData[key];
+                        }
+                    });
+
+                    // Also ensure any SKUs in yesterdayData that aren't in mtd are handled (optional, but good for completeness)
+                    // For now, we assume mtd has all SKUs.
+                }
+            } catch (err) {
+                console.error('Error loading yesterday data:', err);
+            }
+
             setMainTableData(mtd);
             // Loading will be set to false in the next effect when data is loaded
         })();
@@ -1248,13 +1277,18 @@ function RatesSequenceTab() {
         (async () => {
             setLoading(true);
             if (isApplyAll) {
-                // When "Apply All" is selected, clear the rates (admin will enter new rates to apply to all)
-                setRates({});
-                setDbData(prev => ({
-                    ...prev,
-                    [-1]: {} // Use -1 as a special key for "Apply All" mode
-                }));
+                // When switching TO "Apply All", restore cached Apply All rates
+                // We do NOT clear mrpData/dbData/awData for [-1] here, so they persist in memory
+                setRates(applyAllRates);
+                // Ensure the -1 key exists in other data structures if not present
+                setDbData(prev => ({ ...prev, [-1]: prev[-1] || {} }));
+                setMrpData(prev => ({ ...prev, [-1]: prev[-1] || {} }));
+                setAwData(prev => ({ ...prev, [-1]: prev[-1] || {} }));
             } else if (selectedWorker != null) {
+                // If we were in Apply All, we might want to save current rates to cache?
+                // Actually, onChange logic already updates applyAllRates if isApplyAll is true.
+                // So here we just load the worker's data.
+
                 const r = await getWorkerRates(selectedWorker);
                 setRates(r);
 
@@ -1413,7 +1447,7 @@ function RatesSequenceTab() {
             </View>
             <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
             >
                 {loading ? (
@@ -1474,6 +1508,10 @@ function RatesSequenceTab() {
                                 contentContainerStyle={{ paddingBottom: 12 }}
                                 onScroll={handleMainScroll}
                                 scrollEventThrottle={16}
+                                onScrollBeginDrag={() => { userScrollOwner.current = 'main'; }}
+                                onScrollEndDrag={() => { setTimeout(() => { userScrollOwner.current = null; }, 100); }}
+                                onMomentumScrollBegin={() => { userScrollOwner.current = 'main'; }}
+                                onMomentumScrollEnd={() => { userScrollOwner.current = null; }}
                             >
                                 <View style={styles.sheetContainer}>
                                     <View style={{ backgroundColor: '#f0f9ff', padding: 8 }}>
@@ -1484,8 +1522,6 @@ function RatesSequenceTab() {
                                     <GridHeader columns={[
                                         { key: 'sr', title: 'SR NO', width: 50, align: 'right' as const },
                                         { key: 'sku', title: 'SKU', width: 120 },
-                                        { key: 'jali', title: 'JALI', width: 60, align: 'right' as const, color: '#f59e0b', fontWeight: 'bold' as const, backgroundColor: '#fffbeb' },
-                                        { key: 'opening', title: 'OPENING', width: 70, align: 'right' as const, color: '#10b981', fontWeight: 'bold' as const, backgroundColor: '#ecfdf5' },
                                         { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const },
                                         { key: 'retail', title: 'RETAIL RATE', width: 80, align: 'right' as const },
                                         { key: 'db', title: 'DB RATE', width: 70, align: 'right' as const },
@@ -1497,14 +1533,18 @@ function RatesSequenceTab() {
                                     <View style={{ flex: 1 }}>
                                         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                                             {mainOrderedNames.map((skuName, idx) => {
-                                                const mrp = (selectedWorker && mrpData[selectedWorker]) ? mrpData[selectedWorker][skuName] || 0 : 0;
+                                                const mrp = isApplyAll
+                                                    ? (mrpData[-1]?.[skuName] || 0)
+                                                    : ((selectedWorker && mrpData[selectedWorker]) ? mrpData[selectedWorker][skuName] || 0 : 0);
                                                 const retail = rates[skuName] || 0;
                                                 const jali = mainTableData[skuName]?.jali || 0;
                                                 const opening = mainTableData[skuName]?.previous_qua || 0;
                                                 const db = isApplyAll
                                                     ? (dbData[-1]?.[skuName] || 0)
                                                     : ((selectedWorker && dbData[selectedWorker]) ? dbData[selectedWorker][skuName] || 0 : 0);
-                                                const aw = (selectedWorker && awData[selectedWorker]) ? awData[selectedWorker][skuName] || 0 : 0;
+                                                const aw = isApplyAll
+                                                    ? (awData[-1]?.[skuName] || 0)
+                                                    : ((selectedWorker && awData[selectedWorker]) ? awData[selectedWorker][skuName] || 0 : 0);
                                                 const diff1 = Number((mrp - retail).toFixed(2));
                                                 const diff2 = Number((retail - db).toFixed(2));
                                                 const diff3 = Number((db - aw).toFixed(2));
@@ -1515,8 +1555,6 @@ function RatesSequenceTab() {
                                                         columns={[
                                                             { key: 'sr', title: 'SR NO', width: 50, align: 'right' as const, editable: false },
                                                             { key: 'sku', title: 'SKU', width: 120, editable: false },
-                                                            { key: 'jali', title: 'JALI', width: 60, align: 'right' as const, color: '#f59e0b', fontWeight: 'bold' as const, backgroundColor: '#fffbeb' },
-                                                            { key: 'opening', title: 'OPENING', width: 70, align: 'right' as const, color: '#10b981', fontWeight: 'bold' as const, backgroundColor: '#ecfdf5' },
                                                             { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const },
                                                             { key: 'retail', title: 'RETAIL RATE', width: 80, align: 'right' as const },
                                                             { key: 'db', title: 'DB RATE', width: 70, align: 'right' as const },
@@ -1528,8 +1566,6 @@ function RatesSequenceTab() {
                                                         row={{
                                                             sr: idx + 1,
                                                             sku: skuName,
-                                                            jali: jali,
-                                                            opening: opening,
                                                             mrp: mrp,
                                                             retail: retail,
                                                             db: db,
@@ -1543,11 +1579,13 @@ function RatesSequenceTab() {
                                                             // Handle rate changes for retail rate (works for both Apply All and individual worker)
                                                             if (k === 'retail') {
                                                                 const numValue = v === '' ? 0 : (Number(v) || 0);
-                                                                console.log(`[RatesSequenceTab] Updating retail for ${skuName} to ${numValue}`);
                                                                 setRates((r) => {
-                                                                    console.log(`[RatesSequenceTab] Previous rates for ${skuName}: ${r[skuName]}`);
-                                                                    return { ...r, [skuName]: numValue };
+                                                                    const newRates = { ...r, [skuName]: numValue };
+                                                                    return newRates;
                                                                 });
+                                                                if (isApplyAll) {
+                                                                    setApplyAllRates(prev => ({ ...prev, [skuName]: numValue }));
+                                                                }
                                                             }
                                                             // Handle Jali
                                                             if (k === 'jali') {
@@ -1659,6 +1697,10 @@ function RatesSequenceTab() {
                                     contentContainerStyle={{ paddingBottom: 12 }}
                                     onScroll={handleExtraScroll}
                                     scrollEventThrottle={16}
+                                    onScrollBeginDrag={() => { userScrollOwner.current = 'extra'; }}
+                                    onScrollEndDrag={() => { setTimeout(() => { userScrollOwner.current = null; }, 100); }}
+                                    onMomentumScrollBegin={() => { userScrollOwner.current = 'extra'; }}
+                                    onMomentumScrollEnd={() => { userScrollOwner.current = null; }}
                                 >
                                     <View style={styles.sheetContainer}>
                                         <View style={{ backgroundColor: '#fef3c7', padding: 8 }}>
@@ -1680,12 +1722,16 @@ function RatesSequenceTab() {
                                         <View style={{ flex: 1 }}>
                                             <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                                                 {extraOrderedNames.map((skuName, idx) => {
-                                                    const mrp = (selectedWorker && mrpData[selectedWorker]) ? mrpData[selectedWorker][skuName] || 0 : 0;
+                                                    const mrp = isApplyAll
+                                                        ? (mrpData[-1]?.[skuName] || 0)
+                                                        : ((selectedWorker && mrpData[selectedWorker]) ? mrpData[selectedWorker][skuName] || 0 : 0);
                                                     const retail = rates[skuName] || 0;
                                                     const db = isApplyAll
                                                         ? (dbData[-1]?.[skuName] || 0)
                                                         : ((selectedWorker && dbData[selectedWorker]) ? dbData[selectedWorker][skuName] || 0 : 0);
-                                                    const aw = (selectedWorker && awData[selectedWorker]) ? awData[selectedWorker][skuName] || 0 : 0;
+                                                    const aw = isApplyAll
+                                                        ? (awData[-1]?.[skuName] || 0)
+                                                        : ((selectedWorker && awData[selectedWorker]) ? awData[selectedWorker][skuName] || 0 : 0);
                                                     const diff1 = Number((mrp - retail).toFixed(2));
                                                     const diff2 = Number((retail - db).toFixed(2));
                                                     const diff3 = Number((db - aw).toFixed(2));
@@ -1715,21 +1761,32 @@ function RatesSequenceTab() {
                                                                 diff2: diff2,
                                                                 diff3: diff3
                                                             } as any}
+                                                            rowIndex={idx}
                                                             onChange={(k, v) => {
                                                                 // Handle rate changes for retail rate (works for both Apply All and individual worker)
                                                                 if (k === 'retail') {
                                                                     const numValue = v === '' ? 0 : (Number(v) || 0);
                                                                     setRates((r) => ({ ...r, [skuName]: numValue }));
+                                                                    if (isApplyAll) {
+                                                                        setApplyAllRates(prev => ({ ...prev, [skuName]: numValue }));
+                                                                    }
                                                                 }
-                                                                // Handle MRP changes - worker specific
-                                                                if (k === 'mrp' && selectedWorker) {
-                                                                    setMrpData((m) => ({
-                                                                        ...m,
-                                                                        [selectedWorker]: {
-                                                                            ...m[selectedWorker],
-                                                                            [skuName]: Number(v) || 0
-                                                                        }
-                                                                    }));
+                                                                // Handle MRP changes - worker specific or Apply All
+                                                                if (k === 'mrp') {
+                                                                    if (isApplyAll) {
+                                                                        setMrpData((m) => ({
+                                                                            ...m,
+                                                                            [-1]: { ...m[-1], [skuName]: Number(v) || 0 }
+                                                                        }));
+                                                                    } else if (selectedWorker) {
+                                                                        setMrpData((m) => ({
+                                                                            ...m,
+                                                                            [selectedWorker]: {
+                                                                                ...m[selectedWorker],
+                                                                                [skuName]: Number(v) || 0
+                                                                            }
+                                                                        }));
+                                                                    }
                                                                 }
                                                                 // Handle DB RATE changes - worker specific or Apply All
                                                                 if (k === 'db') {
@@ -1751,15 +1808,22 @@ function RatesSequenceTab() {
                                                                         }));
                                                                     }
                                                                 }
-                                                                // Handle AW RATE changes - worker specific
-                                                                if (k === 'aw' && selectedWorker) {
-                                                                    setAwData((a) => ({
-                                                                        ...a,
-                                                                        [selectedWorker]: {
-                                                                            ...a[selectedWorker],
-                                                                            [skuName]: Number(v) || 0
-                                                                        }
-                                                                    }));
+                                                                // Handle AW RATE changes - worker specific or Apply All
+                                                                if (k === 'aw') {
+                                                                    if (isApplyAll) {
+                                                                        setAwData((a) => ({
+                                                                            ...a,
+                                                                            [-1]: { ...a[-1], [skuName]: Number(v) || 0 }
+                                                                        }));
+                                                                    } else if (selectedWorker) {
+                                                                        setAwData((a) => ({
+                                                                            ...a,
+                                                                            [selectedWorker]: {
+                                                                                ...a[selectedWorker],
+                                                                                [skuName]: Number(v) || 0
+                                                                            }
+                                                                        }));
+                                                                    }
                                                                 }
                                                             }}
                                                             onEnterPress={(columnIndex) => {

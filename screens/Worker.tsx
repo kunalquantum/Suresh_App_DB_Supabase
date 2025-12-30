@@ -8,7 +8,7 @@ import { GridRow } from '../components/grid/GridRow';
 import { useAuth } from '../auth/AuthContext';
 import { LabeledInput } from '../components/ui/LabeledInput';
 
-import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation } from '../repositories/submissions';
+import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation, fetchLastSubmissionLines } from '../repositories/submissions';
 import { getWorkerRates, getSkuSequence, getWorkerDbRates } from '../repositories/rates';
 import { Feather, FontAwesome5, MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -26,7 +26,7 @@ type Line = {
 };
 
 const COLUMNS = [
-    { key: 'name', title: 'SKU', width: 90, onPressKey: '__openModal', editable: false, color: '#2563eb', fontWeight: '700' as const },
+    { key: 'name', title: 'SKU', width: 120, onPressKey: '__openModal', editable: false, color: '#2563eb', fontWeight: '700' as const },
     { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f8fafc' },
     { key: 'mr', title: 'MR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, color: '#dc2626', backgroundColor: '#fef2f2' },
     { key: 'fr', title: 'FR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f8fafc' },
@@ -36,7 +36,7 @@ const COLUMNS = [
 ];
 
 const DEFAULT_SKUS: string[] = [
-    'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUM 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
+    'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'WW 250', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUN 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
 ];
 
 // Helper function to get day of week
@@ -65,7 +65,7 @@ const getSkuImage = (skuName?: string) => {
         'POP 250': require('../assets/SKUs/BR200.png'), // Using BR200 image for POP 250
         'MG 200': require('../assets/SKUs/MG200.png'),
         'ATTA 400': require('../assets/SKUs/AT 400.png'),
-        'BUM 70': require('../assets/SKUs/BUN70.png'),
+        'BUN 70': require('../assets/SKUs/BUN70.png'),
         'A.KULCHA': require('../assets/SKUs/AK.png'),
         'M.KULCHA': require('../assets/SKUs/MK.png'),
         'BUR 200': require('../assets/SKUs/BUR200.png'),
@@ -85,6 +85,14 @@ const getSkuImage = (skuName?: string) => {
     };
 
     return skuImageMap[skuName] || require('../assets/icon.png');
+};
+
+// Helper function to recalculate amounts for a row (moved outside component for stability)
+const recalculateRowAmounts = (row: Line, dbRates: Record<string, number>): Line => {
+    const sale = (Number(row.sku) || 0) - (Number(row.mr) || 0) - (Number(row.fr) || 0);
+    const dbRate = dbRates[row.name] || 0;
+    const amount = Number((sale * dbRate).toFixed(3));
+    return { ...row, sale: sale, amount: amount };
 };
 
 export default function Worker() {
@@ -121,13 +129,7 @@ export default function Worker() {
     const isInitializing = useRef<boolean>(true);
     const screenWidth = Dimensions.get('window').width;
 
-    // Helper function to recalculate amounts for a row
-    const recalculateRowAmounts = (row: Line, dbRates: Record<string, number>): Line => {
-        const sale = (Number(row.sku) || 0) - (Number(row.mr) || 0) - (Number(row.fr) || 0);
-        const dbRate = dbRates[row.name] || 0;
-        const amount = Number((sale * dbRate).toFixed(3));
-        return { ...row, sale: sale, amount: amount };
-    };
+
 
     // Keyboard visibility listeners
     useEffect(() => {
@@ -195,6 +197,13 @@ export default function Worker() {
             const seq = await getSkuSequence();
             if (seq && seq.length > 0) {
                 const ordered = seq.map((s: any) => s.name);
+
+                // Patch: Ensure WW 250 is after WW 450 if not present in DB sequence
+                if (!ordered.includes('WW 250') && ordered.includes('WW 450')) {
+                    const idx = ordered.indexOf('WW 450');
+                    ordered.splice(idx + 1, 0, 'WW 250');
+                }
+
                 const missing = DEFAULT_SKUS.filter((n) => !ordered.includes(n));
                 const list = [...ordered, ...missing];
                 const uniqueList = Array.from(new Set(list));
@@ -240,43 +249,60 @@ export default function Worker() {
         return new Date(d.getTime() - offset).toISOString().slice(0, 10);
     };
 
-    // Prefill SKU from previous day's order values (from Admin Orders table) when the date changes
+    // Prefill SKU from last submission's order values
     useEffect(() => {
-        if (!user || !user.location) return;
+        if (!user) return;
         (async () => {
-            const prev = new Date(date.getTime());
-            prev.setDate(date.getDate() - 1);
-            const prevDate = toLocalISOString(prev);
-            const currentDateStr = toLocalISOString(date);
-
-            console.log(`Loading order values from ${prevDate} (Admin Table) to prefill SKU for ${currentDateStr}`);
-
             try {
-                // FETCH FROM ADMIN TABLE (location_orders) instead of local submissions
-                // This ensures that if Admin modified the order, the Worker sees the updated value as Opening Stock
-                const prevAdminOrders = await getAdminOrdersForLocation(prevDate, user.location!);
+                // Get the lines from the LAST submission (most recent)
+                // This corresponds to "Today's Order" -> "Next Day's SKU" logic
+                // Now using JOIN (nested select) and filtering by location as requested
+                const lastLines = await fetchLastSubmissionLines(user.id, user.location);
 
-                if (Object.keys(prevAdminOrders).length === 0) {
-                    console.log('No previous day Admin Order data found');
-                    // Optional: You could fall back to getSubmissionLinesForDate here if you wanted strict safety, 
-                    // but per requirements, we want the flow via Admin Table.
+                if (lastLines.length === 0) {
+                    console.log('No previous submission found for worker');
                     return;
                 }
 
+                console.log(`Found ${lastLines.length} lines from last submission to prefill SKU`);
+
+                const lastOrderMap: Record<string, number> = {};
+                lastLines.forEach(l => {
+                    const val = Number(l.ordering);
+                    if (!isNaN(val) && val > 0) {
+                        lastOrderMap[l.name] = val;
+                    }
+                });
+
                 setRows((current) => current.map((r) => {
-                    // Use the value from Admin Orders, or keep existing if 0/undefined
-                    const newSku = prevAdminOrders[r.name] ?? r.sku ?? 0;
-                    if (prevAdminOrders[r.name] !== undefined && prevAdminOrders[r.name] > 0) {
-                        console.log(`Setting SKU for ${r.name}: ${r.sku} -> ${newSku}`);
+                    // Update SKU with the order from the last submission
+                    // If no order in last submission, keep existing (or 0)
+                    const newSku = lastOrderMap[r.name] ?? r.sku ?? 0;
+                    if (lastOrderMap[r.name] !== undefined) {
+                        // console.log(`Setting SKU for ${r.name}: ${r.sku} -> ${newSku}`);
                     }
                     return { ...r, sku: newSku };
                 }));
 
             } catch (err) {
-                console.error("Failed to load prev admin orders:", err);
+                console.error("Failed to load last submission lines:", err);
             }
         })();
-    }, [user, date]);
+    }, [user, date]); // Re-run if user changes. Date dependency might be needed if we want to reset when date changes? 
+    // Actually, "Next Day's SKU" implies this should be the logic regardless of date selected in picker?
+    // Probably safer to leave [user] dependency only if we want it to load once on mount/user load.
+    // But existing logic had [user, date]. Let's keep date to be safe if they toggle dates.
+    // However, fetchLastSubmissionLines doesn't care about 'date'. It gets the absolute last one.
+    // So if I go back in time in the date picker, it still shows my *latest* submission's order as SKU?
+    // That might be weird if I am viewing history.
+    // But typically workers just open app (Today) and see last night's order.
+    // I will keep [user] as dependency to avoid overwriting if user changes date to review old data.
+    // Wait, if I change date, I might want to see *that* date's data. 
+    // But currently we don't have "fetchSubmissionForDate" filling the rows? 
+    // The rows are initialized to 0.
+    // If I keep it as [user], it runs once.
+    // The user's prompt "todays order will be auto populated to next days SKU column" implies a flow for NEW submissions.
+
 
     // Load delivery rates from admin configuration for this worker
     useEffect(() => {
@@ -374,15 +400,17 @@ export default function Worker() {
     const totalBalance = Math.round(prevBalance + todaysAmount);
     const remainingBalance = totalBalance - (cash + online);
 
-    function handleChange(rowIndex: number, key: string, text: string) {
+    const handleChange = useCallback((rowIndex: number, key: string, text: string) => {
         setRows((prev) => {
             const next = [...prev];
             const row = { ...next[rowIndex] } as any;
             // numeric assignment for relevant fields
             if (key === '__openModal') {
-                setModalRow(next[rowIndex] as any);
-                setModalIndex(rowIndex);
-                setCurrentSkuIndex(rowIndex);
+                // Side effect inside setter logic - prefer useEffect but acceptable for modal trigger
+                // We need to execute this outside the render cycle ideally.
+                // But setting state inside setRows is bad.
+                // We will handle __openModal separately in the GridRow callback below.
+                return prev;
             } else if (['sku', 'mr', 'fr'].includes(key)) {
                 row[key] = Number(text) || 0;
             } else if (key === 'order' || key === 'name') {
@@ -394,7 +422,19 @@ export default function Worker() {
             next[rowIndex] = recalculated;
             return next;
         });
-    }
+
+        // Handle modal opening separately to avoid state set during render
+        if (key === '__openModal') {
+            // We can't access 'prev' here easily, but we know rowIndex
+            setRows(current => {
+                const r = current[rowIndex];
+                setModalRow(r as any);
+                setModalIndex(rowIndex);
+                setCurrentSkuIndex(rowIndex);
+                return current;
+            });
+        }
+    }, []);
 
     // Excel-like navigation: move to next row when Enter is pressed
     function handleEnterPress(rowIndex: number, columnIndex: number) {
@@ -447,12 +487,13 @@ export default function Worker() {
                 {/* Main Content Area */}
                 <KeyboardAvoidingView
                     style={styles.keyboardAvoidingView}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 40}
                 >
                     <ScrollView
                         ref={mainContentScrollRef}
                         style={styles.mainScrollView}
-                        contentContainerStyle={styles.scrollContent}
+                        contentContainerStyle={[styles.scrollContent, { paddingBottom: 300 }]}
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                     >
@@ -475,7 +516,8 @@ export default function Worker() {
                                                     columns={COLUMNS}
                                                     row={row as any}
                                                     rowIndex={originalIndex}
-                                                    onChange={(key, val) => handleChange(originalIndex, key, val)}
+                                                    onChange={() => { }} // Deprecated
+                                                    onCellChange={handleChange}
                                                     onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
                                                 />
                                             );
@@ -506,8 +548,9 @@ export default function Worker() {
                                                             key={row.name + idx}
                                                             columns={COLUMNS}
                                                             row={row as any}
-                                                            rowIndex={originalIndex + 1000} // Offset strictly for zebra viz
-                                                            onChange={(key, val) => handleChange(originalIndex, key, val)}
+                                                            rowIndex={originalIndex}
+                                                            onChange={() => { }} // Deprecated
+                                                            onCellChange={handleChange}
                                                             onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
                                                         />
                                                     );

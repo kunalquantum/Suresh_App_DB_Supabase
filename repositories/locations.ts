@@ -8,5 +8,7 @@ export const VALID_LOCATIONS = [
     'Worli Mix',
     'Matunga',
     'Mahim',
-    'Koli Wada'
+    'Koli Wada',
+    'CURREY ROAD',
+    'Lower Parel'
 ];

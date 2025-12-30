@@ -8,13 +8,14 @@ type Props = {
 	columns: Column[];
 	row: Record<string, any>;
 	onChange: (key: string, value: string) => void;
+	onCellChange?: (rowIndex: number, key: string, value: string) => void;
 	onEnterPress?: (columnIndex: number) => void;
 	onRowPress?: () => void;
 	isSelected?: boolean;
 	rowIndex: number;
 };
 
-function GridRowBase({ columns, row, onChange, onEnterPress, onRowPress, isSelected, rowIndex }: Props) {
+function GridRowBase({ columns, row, onChange, onCellChange, onEnterPress, onRowPress, isSelected, rowIndex }: Props) {
 	const handleEnterPress = (columnIndex: number) => {
 		if (onEnterPress) {
 			onEnterPress(columnIndex);
@@ -64,7 +65,13 @@ function GridRowBase({ columns, row, onChange, onEnterPress, onRowPress, isSelec
 						fontWeight={cellFontWeight}
 						backgroundColor={cellBackgroundColor}
 						onPress={c.onPressKey ? (() => onChange(c.onPressKey!, '')) : handleRowPress}
-						onChange={(text) => onChange(c.key, text)}
+						onChange={(text) => {
+							if (onCellChange) {
+								onCellChange(rowIndex, c.key, text);
+							} else {
+								onChange(c.key, text);
+							}
+						}}
 						onEnterPress={() => handleEnterPress(columnIndex)}
 						onFocus={() => handleRowPress()}
 						isNumeric={c.keyboard === 'numeric'}
