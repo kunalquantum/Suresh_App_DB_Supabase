@@ -562,8 +562,8 @@ export async function fetchDetailedSubmissionForApproval(
             mr,
             fr: line.fr || 0,
             sale: line.sale || 0,
-            mr_value: mr * sku,
-            fr_value: (line.fr || 0) * sku,
+            mr_value: Number((mr * db_rate).toFixed(2)),
+            fr_value: Number(((line.fr || 0) * db_rate).toFixed(2)),
             sale_amount: line.amount || 0,
             percentage,
             order_qty: line.ordering || '',
@@ -792,6 +792,20 @@ export async function syncWorkerOrdersToAdminTable(
                     [columnKey]: orderValue
                 });
         }
+
+        // 2. Recalculate total for this SKU and update order_totals
+        const { data: updatedRow } = await supabase
+            .from('location_orders')
+            .select('*')
+            .eq('date', forDate)
+            .eq('sku_name', line.name)
+            .single();
+
+        if (updatedRow) {
+            const totalQty = LOCATION_COLUMNS.reduce((sum, col) => sum + (Number(updatedRow[col]) || 0), 0);
+            await upsertOrderTotal(forDate, line.name, totalQty, 0);
+            console.log(`[SyncOrders] Updated order_totals for ${line.name}: ${totalQty}`);
+        }
     }
 }
 
@@ -810,11 +824,18 @@ export async function fetchLocationOrdersForDate(
     mahim: number;
     koli_wada: number;
     previous_balance: number;
+    manual_total_order?: number;
 }>> {
-    const { data } = await supabase
+    const { data, error } = await supabase
         .from('location_orders')
         .select('*')
-        .eq('for_date', forDate);
+        .eq('date', forDate);
+
+    if (error) {
+        console.error('[FetchLocationOrders] Error:', error);
+    }
+    console.log(`[FetchLocationOrders] Raw data for ${forDate}:`, data?.length, 'rows');
+    // console.log(JSON.stringify(data, null, 2)); 
     return (data || []) as any;
 }
 
@@ -827,7 +848,7 @@ export async function updateLocationOrder(
     const { data: existing } = await supabase
         .from('location_orders')
         .select('id')
-        .eq('for_date', forDate)
+        .eq('date', forDate)
         .eq('sku_name', skuName)
         .maybeSingle();
 
@@ -840,7 +861,7 @@ export async function updateLocationOrder(
         await supabase
             .from('location_orders')
             .insert({
-                for_date: forDate,
+                date: forDate,
                 sku_name: skuName,
                 [locationColumn]: orderValue
             });
@@ -864,7 +885,7 @@ export async function syncAdminOrdersToWorkerSku(
     const { data: adminOrders } = await supabase
         .from('location_orders')
         .select(`sku_name, ${columnKey}`)
-        .eq('for_date', forDate);
+        .eq('date', forDate);
 
     if (!adminOrders || adminOrders.length === 0) return;
 
@@ -874,6 +895,34 @@ export async function syncAdminOrdersToWorkerSku(
     // Ah, earlier we saw "order_qty" in submission lines.
     // The logic seems to be: For every worker at this location, find their submission (or create one?) and update the line ordering.
     // ... (This function seems incomplete in my previous view, but I will leave it be for now and just add the new functions below)
+}
+
+export async function upsertLocationOrderPreviousBalance(
+    forDate: string,
+    skuName: string,
+    balance: number
+): Promise<void> {
+    const { data: existing } = await supabase
+        .from('location_orders')
+        .select('id')
+        .eq('date', forDate)
+        .eq('sku_name', skuName)
+        .maybeSingle();
+
+    if (existing) {
+        await supabase
+            .from('location_orders')
+            .update({ previous_balance: balance })
+            .eq('id', existing.id);
+    } else {
+        await supabase
+            .from('location_orders')
+            .insert({
+                date: forDate,
+                sku_name: skuName,
+                previous_balance: balance
+            });
+    }
 }
 
 export async function getPendingSubmissionId(userId: number, forDate: string): Promise<number | null> {
@@ -944,17 +993,68 @@ export async function updateLocationOrderWithSync(
     await syncAdminOrdersToWorkerSku(forDate, location);
 }
 
+export async function updateLocationTotalOrder(
+    forDate: string,
+    skuName: string,
+    totalOrder: number
+): Promise<void> {
+    const { data: existing } = await supabase
+        .from('location_orders')
+        .select('id')
+        .eq('date', forDate)
+        .eq('sku_name', skuName)
+        .maybeSingle();
+
+    if (existing) {
+        await supabase
+            .from('location_orders')
+            .update({ manual_total_order: totalOrder })
+            .eq('id', existing.id);
+    } else {
+        await supabase
+            .from('location_orders')
+            .insert({
+                date: forDate,
+                sku_name: skuName,
+                manual_total_order: totalOrder
+            });
+    }
+}
+
 export async function getAdminOrdersForLocation(
     forDate: string,
     location: string
 ): Promise<Record<string, number>> {
-    const columnKey = mapLocationToColumnKey(location);
-    if (!columnKey) return {};
+    const locationMap: Record<string, string> = {
+        'PRABHADEVI 1': 'prabhadevi_1',
+        'PRABHADEVI 2': 'prabhadevi_2',
+        'PAREL': 'parel',
+        'SAAT RASTA': 'saat_rasta',
+        'SEA FACE': 'sea_face',
+        'WORLI B.D.D': 'worli_bdd',
+        'WORLI MIX': 'worli_mix',
+        'MATUNGA': 'matunga',
+        'MAHIM': 'mahim',
+        'KOLI WADA': 'koli_wada'
+    };
 
-    const { data } = await supabase
+    const normalizedLoc = location.toUpperCase();
+    const columnKey = locationMap[normalizedLoc];
+    console.log('[getAdminOrdersForLocation] Input:', { forDate, location, normalizedLoc, resolvedKey: columnKey });
+
+    if (!columnKey) {
+        console.warn(`[getAdminOrdersForLocation] Unknown location: ${location} (norm: ${normalizedLoc})`);
+        return {};
+    }
+
+    const { data, error } = await supabase
         .from('location_orders')
         .select(`sku_name, ${columnKey}`)
-        .eq('for_date', forDate);
+        .eq('date', forDate);
+
+    if (error) console.error('[getAdminOrdersForLocation] DB Error:', error);
+    console.log('[getAdminOrdersForLocation] Data found:', data?.length);
+    // console.log('[getAdminOrdersForLocation] First row:', data?.[0]);
 
     const result: Record<string, number> = {};
     if (data) {

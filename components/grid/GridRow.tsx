@@ -64,7 +64,13 @@ function GridRowBase({ columns, row, onChange, onCellChange, onEnterPress, onRow
 						color={cellColor}
 						fontWeight={cellFontWeight}
 						backgroundColor={cellBackgroundColor}
-						onPress={c.onPressKey ? (() => onChange(c.onPressKey!, '')) : handleRowPress}
+						onPress={c.onPressKey ? (() => {
+							if (onCellChange) {
+								onCellChange(rowIndex, c.onPressKey!, '');
+							} else {
+								onChange(c.onPressKey!, '');
+							}
+						}) : handleRowPress}
 						onChange={(text) => {
 							if (onCellChange) {
 								onCellChange(rowIndex, c.key, text);

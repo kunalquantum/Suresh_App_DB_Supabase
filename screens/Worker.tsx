@@ -52,27 +52,28 @@ const getSkuImage = (skuName?: string) => {
     // Map SKU names to their corresponding images (only for files that actually exist)
     const skuImageMap: { [key: string]: any } = {
         'LARGE 350': require('../assets/SKUs/Large 350.png'),
-        'ECO 800': require('../assets/SKUs/ECO 800.png'),
+        'ECO 800': require('../assets/SKUs/Economy800.jpg'),
         'BR 400': require('../assets/SKUs/BR 400.png'),
         'FRT 200': require('../assets/SKUs/FRT 200.png'),
-        'H ATTA 200': require('../assets/SKUs/H ATTA 200.png'),
+        'H ATTA 200': require('../assets/SKUs/halfAtta200.png'),
         'MG 400': require('../assets/SKUs/MG 400.png'),
         'WW 450': require('../assets/SKUs/VV 450.png'), // Using VV 450 image for WW 450
-        'WW 250': require('../assets/SKUs/VV 450.png'), // Using VV 450 image for WW 250
+        'WW 250': require('../assets/SKUs/WW250.png'),
         'H SLICE 450': require('../assets/SKUs/H SLICE 450.png'),
         '600 GM': require('../assets/SKUs/600 GM.png'),
-        'BR 200': require('../assets/SKUs/BR200.png'),
+        'BR 200': require('../assets/SKUs/BR200 copy.png'),
         'POP 250': require('../assets/SKUs/BR200.png'), // Using BR200 image for POP 250
+        'POP 500': require('../assets/SKUs/pop_500.png'),
         'MG 200': require('../assets/SKUs/MG200.png'),
         'ATTA 400': require('../assets/SKUs/AT 400.png'),
         'BUN 70': require('../assets/SKUs/BUN70.png'),
         'A.KULCHA': require('../assets/SKUs/AK.png'),
         'M.KULCHA': require('../assets/SKUs/MK.png'),
         'BUR 200': require('../assets/SKUs/BUR200.png'),
-        'BUR 100': require('../assets/SKUs/BUR200.png'), // Using BUR200 image for BUR 100
+        'BUR 100': require('../assets/SKUs/Burger100.png'),
         'PAV 250': require('../assets/SKUs/PAV250.png'),
         'GAR 300': require('../assets/SKUs/PAV250.png'), // Using PAV250 image for GAR 300
-        'BOMB.PAV': require('../assets/SKUs/PAV250.png'), // Using PAV250 image for BOMB.PAV
+        'BOMB.PAV': require('../assets/SKUs/Bombaypav.png'),
         'VAN 50': require('../assets/SKUs/V450.png'),
         'CHO 50': require('../assets/SKUs/CHD50.png'),
         'M PIZZA 150': require('../assets/SKUs/MP150.png'),
@@ -249,54 +250,34 @@ export default function Worker() {
         return new Date(d.getTime() - offset).toISOString().slice(0, 10);
     };
 
-    // Prefill SKU from last submission's order values
+    // Prefill SKU from Yesterday's Admin Orders
     useEffect(() => {
         if (!user) return;
         (async () => {
             try {
-                // Get the lines from the LAST submission (most recent)
-                // This corresponds to "Today's Order" -> "Next Day's SKU" logic
-                // Now using JOIN (nested select) and filtering by location as requested
-                const lastLines = await fetchLastSubmissionLines(user.id, user.location);
+                // User Request: sku should be populated from the location order table for that of the yesterdays order automatically
+                const d = new Date(date);
+                d.setDate(d.getDate() - 1);
+                const yesterdayStr = toLocalISOString(d);
 
-                if (lastLines.length === 0) {
-                    console.log('No previous submission found for worker');
-                    return;
-                }
+                console.log(`[Worker] Loading SKU Supply from: ${yesterdayStr} for ${user.location}`);
 
-                console.log(`Found ${lastLines.length} lines from last submission to prefill SKU`);
-
-                const lastOrderMap: Record<string, number> = {};
-                lastLines.forEach(l => {
-                    const val = Number(l.ordering);
-                    if (!isNaN(val) && val > 0) {
-                        lastOrderMap[l.name] = val;
-                    }
-                });
+                const lastOrderMap = await getAdminOrdersForLocation(yesterdayStr, user.location || '');
 
                 setRows((current) => current.map((r) => {
-                    // Update SKU with the order from the last submission
-                    // If no order in last submission, keep existing (or 0)
-                    const newSku = lastOrderMap[r.name] ?? r.sku ?? 0;
-                    if (lastOrderMap[r.name] !== undefined) {
-                        // console.log(`Setting SKU for ${r.name}: ${r.sku} -> ${newSku}`);
-                    }
+                    // Update SKU with the order from yesterday's Admin Entry
+                    // We directly take the value from the map.
+                    const supply = lastOrderMap[r.name];
+                    const newSku = supply !== undefined ? supply : r.sku;
+
                     return { ...r, sku: newSku };
                 }));
 
             } catch (err) {
-                console.error("Failed to load last submission lines:", err);
+                console.error("Failed to load SKU supply:", err);
             }
         })();
-    }, [user, date]); // Re-run if user changes. Date dependency might be needed if we want to reset when date changes? 
-    // Actually, "Next Day's SKU" implies this should be the logic regardless of date selected in picker?
-    // Probably safer to leave [user] dependency only if we want it to load once on mount/user load.
-    // But existing logic had [user, date]. Let's keep date to be safe if they toggle dates.
-    // However, fetchLastSubmissionLines doesn't care about 'date'. It gets the absolute last one.
-    // So if I go back in time in the date picker, it still shows my *latest* submission's order as SKU?
-    // That might be weird if I am viewing history.
-    // But typically workers just open app (Today) and see last night's order.
-    // I will keep [user] as dependency to avoid overwriting if user changes date to review old data.
+    }, [user, date]);
     // Wait, if I change date, I might want to see *that* date's data. 
     // But currently we don't have "fetchSubmissionForDate" filling the rows? 
     // The rows are initialized to 0.
@@ -687,80 +668,172 @@ export default function Worker() {
                     >
                         <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: isKeyboardVisible ? 'flex-start' : 'center', padding: isKeyboardVisible ? 16 : 0 }}>
                             <View style={[styles.modalCard, !isKeyboardVisible && { height: '100%', borderRadius: 0 }]}>
-                                <View style={styles.modalHeader}>
-                                    <Text style={styles.modalTitle}>{rows[currentSkuIndex]?.name}</Text>
-                                    <Pressable onPress={() => { setModalRow(null); setModalIndex(null); }}>
-                                        <Feather name="x" size={24} color="#64748b" />
+                                <View style={[styles.modalHeader, { justifyContent: 'center', paddingBottom: 10 }]}>
+                                    <Text style={[styles.modalTitle, { fontSize: 28, textAlign: 'center', flex: 1 }]}>{rows[currentSkuIndex]?.name}</Text>
+                                    <Pressable onPress={() => { setModalRow(null); setModalIndex(null); }} style={{ position: 'absolute', right: 0, top: 0 }}>
+                                        <Feather name="x" size={28} color="#64748b" />
                                     </Pressable>
                                 </View>
 
-                                <View style={styles.modalBody}>
-                                    <View style={[styles.modalImageContainer, !isKeyboardVisible && { flex: 0.7, marginBottom: 0, justifyContent: 'center' }]}>
-                                        <ImageBackground
-                                            source={getSkuImage(rows[currentSkuIndex]?.name)}
-                                            resizeMode="contain"
-                                            style={{ width: '100%', height: isKeyboardVisible ? 100 : '100%' }}
-                                        />
-                                    </View>
+                                {['M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'].includes(rows[currentSkuIndex]?.name) ? (
+                                    <View style={{ flex: 1, backgroundColor: 'white', width: '100%' }}>
+                                        <View style={{ flex: 1 }}>
+                                            <ScrollView
+                                                contentContainerStyle={{ flexGrow: 1, padding: 16 }}
+                                                keyboardShouldPersistTaps="handled"
+                                            >
+                                                <View style={styles.modalInputs}>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>SKU</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.sku || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'sku', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { backgroundColor: '#f1f5f9' }]}
+                                                            autoFocus
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#dc2626' }]}>MR</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.mr || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'mr', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { borderColor: '#fecaca', color: '#dc2626', backgroundColor: '#fef2f2' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>FR</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.fr || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'fr', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { backgroundColor: '#f8fafc' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#0891b2' }]}>SALE</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.sale || 0)}
+                                                            editable={false}
+                                                            style={[styles.modalInput, { backgroundColor: '#f0f9ff', color: '#0891b2', borderColor: '#bae6fd' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#059669' }]}>AMT</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.amount || 0)}
+                                                            editable={false}
+                                                            style={[styles.modalInput, { backgroundColor: '#f0fdf4', color: '#059669', borderColor: '#bbf7d0' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>ORDER</Text>
+                                                        <TextInput
+                                                            value={rows[currentSkuIndex]?.order || ''}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'order', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { borderColor: '#fcd34d', color: '#d97706', backgroundColor: '#fffbeb' }]}
+                                                        />
+                                                    </View>
+                                                </View>
+                                            </ScrollView>
 
-                                    <View style={[styles.modalInputs, !isKeyboardVisible && { flex: 0.3, justifyContent: 'center' }]}>
-                                        <View style={styles.modalInputGroup}>
-                                            <Text style={styles.modalLabel}>SKU</Text>
-                                            <TextInput
-                                                value={String(rows[currentSkuIndex]?.sku || 0)}
-                                                onChangeText={(t) => handleChange(currentSkuIndex, 'sku', t)}
-                                                keyboardType="numeric"
-                                                style={styles.modalInput}
-                                                autoFocus
-                                            />
-                                        </View>
-                                        <View style={styles.modalInputGroup}>
-                                            <Text style={[styles.modalLabel, { color: '#dc2626' }]}>MR</Text>
-                                            <TextInput
-                                                value={String(rows[currentSkuIndex]?.mr || 0)}
-                                                onChangeText={(t) => handleChange(currentSkuIndex, 'mr', t)}
-                                                keyboardType="numeric"
-                                                style={[styles.modalInput, { borderColor: '#fecaca', color: '#dc2626' }]}
-                                            />
-                                        </View>
-                                        <View style={styles.modalInputGroup}>
-                                            <Text style={styles.modalLabel}>FR</Text>
-                                            <TextInput
-                                                value={String(rows[currentSkuIndex]?.fr || 0)}
-                                                onChangeText={(t) => handleChange(currentSkuIndex, 'fr', t)}
-                                                keyboardType="numeric"
-                                                style={styles.modalInput}
-                                            />
-                                        </View>
-                                        <View style={styles.modalInputGroup}>
-                                            <Text style={styles.modalLabel}>ORDER</Text>
-                                            <TextInput
-                                                value={rows[currentSkuIndex]?.order || ''}
-                                                onChangeText={(t) => handleChange(currentSkuIndex, 'order', t)}
-                                                keyboardType="numeric"
-                                                style={[styles.modalInput, { borderColor: '#fcd34d', color: '#d97706' }]}
-                                            />
-                                        </View>
-                                        <View style={styles.modalInputGroup}>
-                                            <Text style={[styles.modalLabel, { color: '#059669' }]}>AMT</Text>
-                                            <TextInput
-                                                value={String(rows[currentSkuIndex]?.amount || 0)}
-                                                editable={false}
-                                                style={[styles.modalInput, { backgroundColor: '#f0fdf4', color: '#059669', borderColor: '#bbf7d0' }]}
-                                            />
+                                            <View style={[styles.modalFooter, { backgroundColor: 'transparent', borderTopWidth: 0 }]}>
+                                                <Pressable onPress={goToPrevious} style={styles.modalNavBtn}>
+                                                    <Feather name="chevron-left" size={24} color="black" />
+                                                </Pressable>
+                                                <Text style={[styles.modalCounter, { color: '#000', backgroundColor: '#f1f5f9', paddingHorizontal: 8, borderRadius: 4 }]}>
+                                                    {currentSkuIndex + 1} / {rows.length}
+                                                </Text>
+                                                <Pressable onPress={goToNext} style={styles.modalNavBtn}>
+                                                    <Feather name="chevron-right" size={24} color="black" />
+                                                </Pressable>
+                                            </View>
                                         </View>
                                     </View>
+                                ) : (
+                                    <ImageBackground
+                                        source={getSkuImage(rows[currentSkuIndex]?.name)}
+                                        resizeMode="cover"
+                                        style={{ flex: 1, width: '100%' }}
+                                    >
+                                        <View style={{ flex: 1 }}>
+                                            <ScrollView
+                                                contentContainerStyle={{ flexGrow: 1, padding: 16 }}
+                                                keyboardShouldPersistTaps="handled"
+                                            >
+                                                <View style={styles.modalInputs}>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>SKU</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.sku || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'sku', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { backgroundColor: '#f1f5f9' }]}
+                                                            autoFocus
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#dc2626' }]}>MR</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.mr || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'mr', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { borderColor: '#fecaca', color: '#dc2626', backgroundColor: '#fef2f2' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>FR</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.fr || 0)}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'fr', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { backgroundColor: '#f8fafc' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#0891b2' }]}>SALE</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.sale || 0)}
+                                                            editable={false}
+                                                            style={[styles.modalInput, { backgroundColor: '#f0f9ff', color: '#0891b2', borderColor: '#bae6fd' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={[styles.modalLabel, { color: '#059669' }]}>AMT</Text>
+                                                        <TextInput
+                                                            value={String(rows[currentSkuIndex]?.amount || 0)}
+                                                            editable={false}
+                                                            style={[styles.modalInput, { backgroundColor: '#f0fdf4', color: '#059669', borderColor: '#bbf7d0' }]}
+                                                        />
+                                                    </View>
+                                                    <View style={styles.modalInputGroup}>
+                                                        <Text style={styles.modalLabel}>ORDER</Text>
+                                                        <TextInput
+                                                            value={rows[currentSkuIndex]?.order || ''}
+                                                            onChangeText={(t) => handleChange(currentSkuIndex, 'order', t)}
+                                                            keyboardType="numeric"
+                                                            style={[styles.modalInput, { borderColor: '#fcd34d', color: '#d97706', backgroundColor: '#fffbeb' }]}
+                                                        />
+                                                    </View>
+                                                </View>
+                                            </ScrollView>
 
-                                    <View style={styles.modalFooter}>
-                                        <Pressable onPress={goToPrevious} style={styles.modalNavBtn}>
-                                            <Feather name="chevron-left" size={24} color="white" />
-                                        </Pressable>
-                                        <Text style={styles.modalCounter}>{currentSkuIndex + 1} / {rows.length}</Text>
-                                        <Pressable onPress={goToNext} style={styles.modalNavBtn}>
-                                            <Feather name="chevron-right" size={24} color="white" />
-                                        </Pressable>
-                                    </View>
-                                </View>
+                                            <View style={[styles.modalFooter, { backgroundColor: 'transparent', borderTopWidth: 0 }]}>
+                                                <Pressable onPress={goToPrevious} style={styles.modalNavBtn}>
+                                                    <Feather name="chevron-left" size={24} color="white" />
+                                                </Pressable>
+                                                <Text style={[styles.modalCounter, { color: '#000', backgroundColor: 'rgba(255,255,255,0.8)', paddingHorizontal: 8, borderRadius: 4 }]}>
+                                                    {currentSkuIndex + 1} / {rows.length}
+                                                </Text>
+                                                <Pressable onPress={goToNext} style={styles.modalNavBtn}>
+                                                    <Feather name="chevron-right" size={24} color="white" />
+                                                </Pressable>
+                                            </View>
+                                        </View>
+                                    </ImageBackground>
+                                )}
                             </View>
                         </ScrollView>
                     </KeyboardAvoidingView>

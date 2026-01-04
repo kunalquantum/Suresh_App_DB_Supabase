@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { SafeAreaView, View, StyleSheet, Text, ScrollView, Pressable, Platform, Alert, KeyboardAvoidingView, ActivityIndicator } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { GridHeader } from '../components/grid/GridHeader';
 import { GridRow } from '../components/grid/GridRow';
 import { LocationPicker } from '../components/ui/LocationPicker';
 
-import { fetchPendingSubmissions, approveSubmission, updateSubmissionPayments, fetchPendingCount, fetchSubmissionLines, upsertSubmissionLineFull, updateSubmissionTotals, fetchApprovedTotalsBySku, fetchSubmissionsInRange, fetchLinesForSubmission, fetchTodaySubmissionStatus, clearPendingSubmissions, fetchMrRanking, upsertOrderTotal, getCarryoverForDate, fetchOrderTotalsByDate, getYesterdayRemarkPlusData, fetchLocationOrdersForDate, updateLocationOrder, updateLocationOrderWithSync, getLocationFromColumnKey, LOCATION_COLUMNS, upsertExtraOrder, upsertRemarkPlusData } from '../repositories/submissions';
+import { fetchPendingSubmissions, approveSubmission, updateSubmissionPayments, fetchPendingCount, fetchSubmissionLines, upsertSubmissionLineFull, updateSubmissionTotals, fetchApprovedTotalsBySku, fetchSubmissionsInRange, fetchLinesForSubmission, fetchTodaySubmissionStatus, clearPendingSubmissions, fetchMrRanking, upsertOrderTotal, getCarryoverForDate, fetchOrderTotalsByDate, getYesterdayRemarkPlusData, fetchLocationOrdersForDate, updateLocationOrder, updateLocationOrderWithSync, getLocationFromColumnKey, LOCATION_COLUMNS, upsertExtraOrder, upsertRemarkPlusData, upsertLocationOrderPreviousBalance, updateLocationTotalOrder } from '../repositories/submissions';
 import { expireOldPending } from '../repositories/submissions';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -351,7 +352,18 @@ export function AdminMain() {
 // Orders board (dynamic columns per worker)
 export function AdminOrders() {
     const { logout } = useAuth();
-    const [forDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+
+    // Use local time logic
+    const [date, setDate] = useState<Date>(new Date());
+    const [showPicker, setShowPicker] = useState<boolean>(false);
+
+    const toLocalISOString = (d: Date) => {
+        const offset = d.getTimezoneOffset() * 60000;
+        return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+    };
+
+    const forDate = useMemo(() => toLocalISOString(date), [date]);
+
     const [rows, setRows] = useState<any[]>(() => DEFAULT_SKUS.map((name) => ({ name })));
     const [focusedCell, setFocusedCell] = useState<{ rowIndex: number, columnIndex: number } | null>(null);
     const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
@@ -368,7 +380,8 @@ export function AdminOrders() {
                 const mtd = await loadMainTableData();
                 const jaliMap: Record<string, number> = {};
                 Object.values(mtd).forEach(item => {
-                    if (item.jali > 0) jaliMap[item.sku_name] = item.jali;
+                    // USE TRAY QTY (jali_qua) as the divisor (Tray Size) per user request
+                    if (item.jali_qua > 0) jaliMap[item.sku_name] = item.jali_qua;
                 });
                 // If DB is empty, fall back to defaults (optional, but good for safety) or just use empty
                 jaliDataRef.current = jaliMap;
@@ -392,18 +405,13 @@ export function AdminOrders() {
             // Populate location orders data
             locationOrders.forEach((order) => {
                 if (rowMap[order.sku_name]) {
-                    console.log(`Loading order data for ${order.sku_name}:`, {
-                        prabhadevi_1: order.prabhadevi_1,
-                        prabhadevi_2: order.prabhadevi_2,
-                        parel: order.parel,
-                        saat_rasta: order.saat_rasta,
-                        sea_face: order.sea_face,
-                        worli_bdd: order.worli_bdd,
-                        worli_mix: order.worli_mix,
-                        matunga: order.matunga,
-                        mahim: order.mahim,
-                        koli_wada: order.koli_wada
-                    });
+                    // Debug specific SKU to see if data flows
+                    if (order.sku_name === 'LARGE 350') {
+                        console.log(`[AdminDebug] Merging order for LARGE 350:`, order);
+                    }
+
+                    const manualTotal = order.manual_total_order;
+                    const hasManual = manualTotal !== undefined && manualTotal !== null;
 
                     rowMap[order.sku_name] = {
                         ...rowMap[order.sku_name],
@@ -417,8 +425,13 @@ export function AdminOrders() {
                         matunga: order.matunga || 0,
                         mahim: order.mahim || 0,
                         koli_wada: order.koli_wada || 0,
-                        previous_balance: order.previous_balance || 0
+                        previous_balance: order.previous_balance || 0,
+                        // Load manual total order if present
+                        total_order: hasManual ? manualTotal : (rowMap[order.sku_name].total_order || 0),
+                        manual_total_order: hasManual
                     };
+                } else {
+                    console.log(`[AdminDebug] SKU Mismatch! DB has '${order.sku_name}' but not found in Defaults.`);
                 }
             });
 
@@ -460,7 +473,7 @@ export function AdminOrders() {
             { key: 'mahim', title: 'MAHIM', width: 60, align: 'right' as const, keyboard: 'numeric' as const },
             { key: 'koli_wada', title: 'KOLI\nWADA', width: 60, align: 'right' as const, keyboard: 'numeric' as const },
             { key: 'total_qty', title: 'TOTAL\nQTY', width: 60, align: 'right' as const, editable: false, color: '#059669', fontWeight: 'bold' as const, backgroundColor: '#f0fdf4' },
-            { key: 'total_order', title: 'TOTAL\nORDER', width: 60, align: 'right' as const, editable: false, color: '#7c3aed', fontWeight: 'bold' as const, backgroundColor: '#f3f0ff' },
+            { key: 'total_order', title: 'TOTAL\nORDER', width: 60, align: 'right' as const, keyboard: 'numeric' as const, color: '#7c3aed', fontWeight: 'bold' as const, backgroundColor: '#f3f0ff' },
             { key: 'remark', title: 'REMARK', width: 80, colorKey: 'remarkColor', backgroundColorKey: 'remarkBackgroundColor', fontWeightKey: 'remarkFontWeight' },
         ];
     }, []);
@@ -477,22 +490,35 @@ export function AdminOrders() {
         row.total_qty = locationOrders;
 
         // Calculate total order based on total quantity (location orders + previous balance)
-        const jali = jaliDataRef.current[row.name] || 1;
-        if (jali > 0) {
-            // Total order = floor(total quantity / jali) - whole number of trays
-            row.total_order = Math.floor(row.total_qty / jali);
-        } else {
-            row.total_order = 0;
+        // ONLY if not manually modified
+        if (!row.manual_total_order) {
+            const jali = jaliDataRef.current[row.name] || 1;
+            if (jali > 0) {
+                // Total order = floor(total quantity / jali) - whole number of trays
+                row.total_order = Math.floor(row.total_qty / jali);
+                // Debug calculation for user reported issue
+                if (row.name === 'LARGE 350') {
+                    console.log(`[CalcDebug] ${row.name}: Qty=${row.total_qty}, Jali=${jali} => Order=${row.total_order} (Rem: ${row.total_qty % jali})`);
+                }
+            } else {
+                row.total_order = 0;
+            }
         }
 
         // REMARK logic: Show extra remaining and previous balance
-        const extraRemaining = row.total_qty % jali; // Extra after dividing total quantity by jali
+        const jali = jaliDataRef.current[row.name] || 1;
+        // Calculate remaining based on the (potentially manual) total_order
+        // Remainder = Total Qty - (Orders * Capacity)
+        const extraRemaining = row.total_qty - (row.total_order * jali);
 
         let remarkParts = [];
 
         // Add extra remaining with + sign if > 0
         if (extraRemaining > 0) {
             remarkParts.push(`+${extraRemaining}`);
+        } else if (extraRemaining < 0) {
+            // Negative remaining (Shortage based on order)
+            remarkParts.push(`${extraRemaining}`);
         }
 
         // Add previous balance with - sign if != 0
@@ -512,10 +538,13 @@ export function AdminOrders() {
             // Check if remark contains + sign (extra remaining)
             const hasExtra = remarkParts.some(part => part.startsWith('+'));
 
-            if (hasExtra) {
-                // Green background, red text, bold for + sign
+            // Check if remark contains shortage (negative extra, but NOT previous balance which starts with -)
+            // Actually, simply check if extraRemaining is !== 0
+
+            if (extraRemaining !== 0) {
+                // Bold and color if there's a surplus or deficit from today's order
                 row.remarkColor = '#ef4444'; // Red text
-                row.remarkBackgroundColor = '#10b981'; // Green background
+                row.remarkBackgroundColor = extraRemaining > 0 ? '#10b981' : '#fee2e2'; // Green bg for +, Light Red for -
                 row.remarkFontWeight = 'bold';
             } else {
                 // Color based on previous balance only
@@ -528,7 +557,7 @@ export function AdminOrders() {
                     row.remarkBackgroundColor = undefined;
                     row.remarkFontWeight = undefined;
                 } else {
-                    row.remarkColor = '#7c3aed'; // Purple for extra only
+                    row.remarkColor = '#7c3aed'; // Purple (shouldn't reach here if len > 0)
                     row.remarkBackgroundColor = undefined;
                     row.remarkFontWeight = undefined;
                 }
@@ -538,7 +567,7 @@ export function AdminOrders() {
 
     const handleCellChange = useCallback(async (rowIndex: number, key: string, text: string) => {
         const locationColumns = ['previous_balance', 'prabhadevi_1', 'prabhadevi_2', 'parel', 'saat_rasta', 'sea_face', 'worli_bdd', 'worli_mix', 'matunga', 'mahim', 'koli_wada'];
-        const isNumeric = locationColumns.includes(key);
+        const isNumeric = locationColumns.includes(key) || key === 'total_order';
         const nextVal = isNumeric ? (Number(text) || 0) : text;
 
         // Auto-select row when editing
@@ -546,11 +575,21 @@ export function AdminOrders() {
 
         setRows((prev) => {
             const next = [...prev];
-            const updated = { ...next[rowIndex], [key]: nextVal } as any;
+            // If total_order is manually edited, flag it
+            const manualFlag = key === 'total_order' ? { manual_total_order: true } : {};
+            const updated = { ...next[rowIndex], [key]: nextVal, ...manualFlag } as any;
+
             recomputeRemark(updated);
             next[rowIndex] = updated;
 
             // Updated database logic moved inside setRows callback (executed immediately but async)
+            if (key === 'total_order') {
+                (async () => {
+                    await updateLocationTotalOrder(forDate, updated.name, Number(nextVal) || 0);
+                    console.log(`Updated manual total order for ${updated.name}: ${nextVal}`);
+                })();
+            }
+
             if (locationColumns.includes(key)) {
                 // Use the LOCALLY computed 'updated' row to avoid dependency on 'rows' state
                 (async () => {
@@ -575,16 +614,10 @@ export function AdminOrders() {
                     await upsertOrderTotal(forDate, r.name, locationOrders, 0);
 
                     // Store extra order for tomorrow's previous balance
-                    const totalQuantity = locationOrders + (Number(r.previous_balance) || 0);
-                    const jali = jaliDataRef.current[r.name] || 1;
-                    const extraOrder = jali > 0 ? totalQuantity % jali : 0;
-                    await storeExtraOrderForDate(forDate, r.name, extraOrder);
-
-                    // Store remark + data for tomorrow's main table previous column
-                    const remarkPlusData = jali > 0 ? locationOrders % jali : 0;
-                    if (remarkPlusData > 0) {
-                        await storeRemarkPlusDataForDate(forDate, r.name, remarkPlusData);
-                    }
+                    // Updated logic: if jali > 0, we can calculate what "should" be left, 
+                    // but DB storage of "extra order" might need to match "surplus" logic.
+                    // However, updateLocationOrderWithSync is the main persistent storage now.
+                    // We can skip deep logic here if "Finalize" button handles the real carryover.
                 })();
             }
 
@@ -657,14 +690,115 @@ export function AdminOrders() {
         }
     }
 
+    const [isFinalizing, setIsFinalizing] = useState(false);
+
+    const handleFinalizeOrder = async () => {
+        Alert.alert(
+            "Finalize Orders?",
+            "This will calculate the net balance (Surplus - Previous Balance) and carry it forward to tomorrow. Proceed?",
+            [
+                { text: "Cancel", style: "cancel" },
+                {
+                    text: "OK", onPress: async () => {
+                        setIsFinalizing(true);
+                        try {
+                            // Calculate Next Date
+                            const d = new Date(date);
+                            d.setDate(d.getDate() + 1);
+                            const nextDate = toLocalISOString(d);
+
+                            console.log(`Finalizing for ${forDate}, carrying over to ${nextDate}`);
+
+                            // Iterate all rows
+                            // Optimization: We rely on real-time sync (handleCellChange) for location values.
+                            // We only perform the carry-over calculation here to be fast.
+                            const promises = rows.map(async (row) => {
+                                const jaliQua = jaliDataRef.current[row.name] || 0;
+
+                                // Calculate Surplus (Remainder)
+                                // UPDATED: Use Total Qty - (Total Order * Capacity) to respect Manual Total Order
+                                let surplus = 0;
+                                if (jaliQua > 0) {
+                                    // surplus = (Number(row.total_qty) || 0) % jaliQua; // OLD LOGIC
+                                    surplus = (Number(row.total_qty) || 0) - ((Number(row.total_order) || 0) * jaliQua);
+                                }
+
+                                // Get Current Previous Balance (Debt/Deduction)
+                                const prev = Number(row.previous_balance) || 0;
+
+                                // Calculate Net Next Balance: Surplus from Today - Debt from Yesterday
+                                // Example: +6 (Surplus) - 5 (Debt) = 1 (New Balance)
+                                // Example: +2 (Surplus) - 5 (Debt) = -3 (New Balance/Debt)
+                                const nextBalance = surplus - prev;
+
+                                // Upsert to Next Day's Previous Balance
+                                // We always update, even if 0, to ensure correct state for tomorrow
+                                return upsertLocationOrderPreviousBalance(nextDate, row.name, nextBalance);
+                            });
+
+                            await Promise.all(promises);
+
+                            Alert.alert("Success", "Orders finalized. Net balances carried forward to " + nextDate);
+
+                        } catch (e) {
+                            console.error("Finalize Error:", e);
+                            Alert.alert("Error", "Failed to finalize orders");
+                        } finally {
+                            setIsFinalizing(false);
+                        }
+                    }
+                }
+            ]
+        );
+    };
+
     return (
         <SafeAreaView style={styles.container}>
-            <View style={styles.headerBar}>
-                <Text style={styles.headerTitle}>ORDERS</Text>
-                <Pressable onPress={logout} style={styles.signOutBtn}>
-                    <Text style={styles.signOutText}>Sign out</Text>
+            {/* Header with Date Picker and OK Button */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, paddingTop: Platform.OS === 'android' ? 40 : 10, backgroundColor: '#fff', borderBottomWidth: 1, borderColor: '#e2e8f0' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#1e293b' }}>ORDERS</Text>
+                    <Pressable onPress={() => setShowPicker(true)} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#f1f5f9', padding: 8, borderRadius: 8 }}>
+                        <Feather name="calendar" size={16} color="#475569" />
+                        <Text style={{ marginLeft: 8, fontWeight: '600', color: '#475569' }}>{date.toLocaleDateString()}</Text>
+                    </Pressable>
+                </View>
+
+                {/* FINALIZING BUTTON */}
+                <Pressable
+                    onPress={handleFinalizeOrder}
+                    disabled={isFinalizing}
+                    style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        backgroundColor: '#10b981',
+                        paddingHorizontal: 16,
+                        paddingVertical: 10,
+                        borderRadius: 8,
+                        opacity: isFinalizing ? 0.7 : 1
+                    }}
+                >
+                    {isFinalizing ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                        <>
+                            <Feather name="check-circle" size={18} color="#fff" style={{ marginRight: 6 }} />
+                            <Text style={{ color: '#fff', fontWeight: 'bold' }}>ORDER OK</Text>
+                        </>
+                    )}
                 </Pressable>
             </View>
+
+            {showPicker && (
+                <DateTimePicker
+                    value={date}
+                    mode="date"
+                    onChange={(e: any, d?: Date) => {
+                        setShowPicker(false);
+                        if (d) setDate(d);
+                    }}
+                />
+            )}
             <KeyboardAvoidingView
                 style={[styles.gridArea, { marginBottom: 200 }]}
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -2367,6 +2501,7 @@ function SettingsTab() {
 function WorkersTab() {
 
     const today = new Date().toISOString().slice(0, 10);
+    const [currentSubmissionId, setCurrentSubmissionId] = useState<number | null>(null);
     const [rows, setRows] = useState<Array<{ id: number; worker: string; submitted: number }>>([]);
     const [selectedWorker, setSelectedWorker] = useState<number | null>(null);
     const [approvalData, setApprovalData] = useState<any[]>([]);
@@ -2375,15 +2510,95 @@ function WorkersTab() {
     useEffect(() => { (async () => setRows(await fetchTodaySubmissionStatus(today)))(); }, []);
 
     async function loadApprovalData(workerId: number) {
-        const { fetchDetailedSubmissionForApproval } = await import('../repositories/submissions');
-        // First get the submission ID for this worker and today's date
-        const { getPendingSubmissionId } = await import('../repositories/submissions');
+        const { fetchDetailedSubmissionForApproval, getPendingSubmissionId } = await import('../repositories/submissions');
         const sid = await getPendingSubmissionId(workerId, today);
 
         if (sid) {
             const data = await fetchDetailedSubmissionForApproval(sid);
             setApprovalData(data);
+            setCurrentSubmissionId(sid);
             setShowApprovalTable(true);
+        }
+    }
+
+    const handleApprovalChange = (rowIndex: number, key: string, value: string) => {
+        const newData = [...approvalData];
+        const row = { ...newData[rowIndex] };
+
+        if (key === 'order_qty') {
+            row.order_qty = value;
+        } else {
+            const val = Number(value) || 0;
+            (row as any)[key] = val;
+        }
+
+        // Recalculate derived fields if inputs change
+        if (['sku', 'mr', 'fr'].includes(key)) {
+            const s = Number(row.sku) || 0;
+            const m = Number(row.mr) || 0;
+            const f = Number(row.fr) || 0;
+            const rate = Number(row.retail_rate) || 0;
+            const dbRate = Number(row.db_rate) || 0;
+
+            // Sale = SKU - (MR + FR)
+            row.sale = s - (m + f);
+
+            // Sale Amount = Sale * Retail Rate (presumed correct)
+            row.sale_amount = Number((row.sale * rate).toFixed(2));
+
+            // Update MR VALUE and FR VALUE using DB Rate
+            row.mr_value = Number((m * dbRate).toFixed(2));
+            row.fr_value = Number((f * dbRate).toFixed(2));
+
+            // Percentage = (MR * 100) / SKU
+            if (s > 0) {
+                row.percentage = Number(((m * 100.0) / s).toFixed(2));
+            } else {
+                row.percentage = 0;
+            }
+        }
+
+        newData[rowIndex] = row;
+        setApprovalData(newData);
+    };
+
+    async function saveApprovalChanges() {
+        if (!currentSubmissionId) return;
+        try {
+            const { upsertSubmissionLineFull, updateSubmissionTotals, updateSubmissionPayments } = await import('../repositories/submissions');
+
+            // Save each line
+            for (const r of approvalData) {
+                await upsertSubmissionLineFull(currentSubmissionId, {
+                    name: r.sku_name,
+                    sku: r.sku,
+                    mr: r.mr,
+                    fr: r.fr,
+                    sale: r.sale,
+                    amount: r.sale_amount,
+                    delb_rate: r.retail_rate,
+                    ordering: r.order_qty
+                });
+            }
+
+            // Calculate totals
+            const totals = approvalData.reduce((acc, r) => ({
+                sku: acc.sku + (Number(r.sku) || 0),
+                mr: acc.mr + (Number(r.mr) || 0),
+                fr: acc.fr + (Number(r.fr) || 0),
+                sale: acc.sale + (Number(r.sale) || 0),
+                amount: acc.amount + (Number(r.sale_amount) || 0)
+            }), { sku: 0, mr: 0, fr: 0, sale: 0, amount: 0 });
+
+            await updateSubmissionTotals(currentSubmissionId, totals);
+
+            Alert.alert('Success', 'Submission updated');
+            setShowApprovalTable(false);
+            // Refresh list
+            setRows(await fetchTodaySubmissionStatus(today));
+        } catch (e) {
+            console.error(e);
+            Alert.alert('Error', 'Failed to save changes');
         }
     }
 
@@ -2397,6 +2612,7 @@ function WorkersTab() {
                 {rows.map((r, idx) => (
                     <GridRow
                         key={r.id}
+                        rowIndex={idx}
                         columns={[
                             { key: 'worker', title: 'Worker', width: 120, editable: false },
                             { key: 'status', title: 'Status', width: 80, editable: false },
@@ -2457,12 +2673,20 @@ function WorkersTab() {
                     }}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                             <Text style={{ fontSize: 18, fontWeight: '600' }}>Detailed Submission Review</Text>
-                            <Pressable
-                                onPress={() => setShowApprovalTable(false)}
-                                style={{ padding: 8, backgroundColor: '#ef4444', borderRadius: 6 }}
-                            >
-                                <Text style={{ color: 'white' }}>Close</Text>
-                            </Pressable>
+                            <View style={{ flexDirection: 'row', gap: 10 }}>
+                                <Pressable
+                                    onPress={saveApprovalChanges}
+                                    style={{ padding: 8, backgroundColor: '#10b981', borderRadius: 6 }}
+                                >
+                                    <Text style={{ color: 'white', fontWeight: 'bold' }}>Save Changes</Text>
+                                </Pressable>
+                                <Pressable
+                                    onPress={() => setShowApprovalTable(false)}
+                                    style={{ padding: 8, backgroundColor: '#ef4444', borderRadius: 6 }}
+                                >
+                                    <Text style={{ color: 'white' }}>Close</Text>
+                                </Pressable>
+                            </View>
                         </View>
 
                         <ScrollView horizontal style={{ flex: 1 }} bounces={false}>
@@ -2483,12 +2707,14 @@ function WorkersTab() {
                                     { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const },
                                     { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const },
                                     { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const },
-                                    { key: 'percentage', title: 'PERCENTAGE', width: 80, align: 'right' as const }
+                                    { key: 'percentage', title: '%', width: 60, align: 'right' as const },
+                                    { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const }
                                 ]} />
                                 <ScrollView style={{ maxHeight: 500 }} nestedScrollEnabled>
                                     {approvalData.map((row, idx) => (
                                         <GridRow
                                             key={idx}
+                                            rowIndex={idx}
                                             columns={[
                                                 { key: 'sku_name', title: 'SKU Name', width: 100, editable: false },
                                                 { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const, editable: false },
@@ -2498,17 +2724,18 @@ function WorkersTab() {
                                                 { key: 'shop_com', title: 'SHOP COM', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'db_com', title: 'DB COM', width: 70, align: 'right' as const, editable: false },
                                                 { key: 'self', title: 'SELF', width: 60, align: 'right' as const, editable: false },
-                                                { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, editable: false },
-                                                { key: 'mr', title: 'MR', width: 60, align: 'right' as const, editable: false },
-                                                { key: 'fr', title: 'FR', width: 60, align: 'right' as const, editable: false },
+                                                { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
+                                                { key: 'mr', title: 'MR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
+                                                { key: 'fr', title: 'FR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
                                                 { key: 'sale', title: 'SALE', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const, editable: false },
-                                                { key: 'percentage', title: 'PERCENTAGE', width: 80, align: 'right' as const, editable: false }
+                                                { key: 'percentage', title: '%', width: 60, align: 'right' as const, editable: false },
+                                                { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' }
                                             ]}
                                             row={row}
-                                            onChange={() => { }}
+                                            onChange={(k, v) => handleApprovalChange(idx, k, v)}
                                         />
                                     ))}
                                 </ScrollView>
