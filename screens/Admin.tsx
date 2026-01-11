@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
-import { SafeAreaView, View, StyleSheet, Text, ScrollView, Pressable, Platform, Alert, KeyboardAvoidingView, ActivityIndicator } from 'react-native';
+import { SafeAreaView, View, StyleSheet, Text, ScrollView, Pressable, Platform, Alert, KeyboardAvoidingView, ActivityIndicator, TextInput } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -7,7 +7,10 @@ import { GridHeader } from '../components/grid/GridHeader';
 import { GridRow } from '../components/grid/GridRow';
 import { LocationPicker } from '../components/ui/LocationPicker';
 
-import { fetchPendingSubmissions, approveSubmission, updateSubmissionPayments, fetchPendingCount, fetchSubmissionLines, upsertSubmissionLineFull, updateSubmissionTotals, fetchApprovedTotalsBySku, fetchSubmissionsInRange, fetchLinesForSubmission, fetchTodaySubmissionStatus, clearPendingSubmissions, fetchMrRanking, upsertOrderTotal, getCarryoverForDate, fetchOrderTotalsByDate, getYesterdayRemarkPlusData, fetchLocationOrdersForDate, updateLocationOrder, updateLocationOrderWithSync, getLocationFromColumnKey, LOCATION_COLUMNS, upsertExtraOrder, upsertRemarkPlusData, upsertLocationOrderPreviousBalance, updateLocationTotalOrder } from '../repositories/submissions';
+import {
+    fetchPendingSubmissions, approveSubmission, updateSubmissionPayments, fetchPendingCount, fetchSubmissionLines, upsertSubmissionLineFull, updateSubmissionTotals, fetchApprovedTotalsBySku, fetchSubmissionsInRange,
+    fetchTodaySubmissionStatus, clearPendingSubmissions, fetchMrRanking, upsertOrderTotal, getCarryoverForDate, fetchOrderTotalsByDate, getYesterdayRemarkPlusData, fetchLocationOrdersForDate, updateLocationOrder, updateLocationOrderWithSync, getLocationFromColumnKey, LOCATION_COLUMNS, upsertExtraOrder, upsertRemarkPlusData, upsertLocationOrderPreviousBalance, updateLocationTotalOrder
+} from '../repositories/submissions';
 import { expireOldPending } from '../repositories/submissions';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -40,6 +43,14 @@ const PRICING_COLUMNS = [
 const DEFAULT_SKUS: string[] = [
     'LARGE 350', 'ECO 800', 'HALF 150', 'POP 500', 'BR 400', 'FRT 200', 'H ATTA 200', 'MD 200', 'MG 400', 'WW 450', 'WW 250', 'H SLICE 450', '600 GM', 'BR 200', 'POP 250', 'MG 200', 'ATTA 400', 'BUN 70', 'A.KULCHA', 'M.KULCHA', 'BUR 200', 'BUR 100', 'PAV 250', 'GAR 300', 'BOMB.PAV', 'VAN 50', 'CHO 50', 'M PIZZA 150', 'M BUN', 'SLICE', "D'nt Worry", 'FINGER', 'TOAST', 'C.ROLL'
 ];
+
+
+
+// Helper function to get day of week
+const getDayOfWeek = (date: Date): string => {
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return days[date.getDay()];
+};
 
 // Main pricing table
 export function AdminMain() {
@@ -233,14 +244,20 @@ export function AdminMain() {
         <SafeAreaView style={styles.container}>
             <View style={styles.headerBar}>
                 <Text style={styles.headerTitle}>ADMIN</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#f1f5f9', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: '#e2e8f0' }}>
+                        <Feather name="calendar" size={14} color="#64748b" style={{ marginRight: 6 }} />
+                        <Text style={{ fontSize: 13, fontWeight: '600', color: '#475569' }}>
+                            {new Date(forDate).toLocaleDateString()} • {getDayOfWeek(new Date(forDate)).slice(0, 3)}
+                        </Text>
+                    </View>
                     <Pressable onPress={() => {
                         // Toggle TRAY QTY column visibility
                         setHideTrayQua(prev => !prev);
-                    }} style={styles.columnToggleBtn}>
-                        <Text style={styles.columnToggleText}>{hideTrayQua ? 'Show TRAY QTY' : 'Hide TRAY QTY'}</Text>
+                    }} style={[styles.columnToggleBtn, { paddingHorizontal: 10, paddingVertical: 6 }]}>
+                        <Text style={styles.columnToggleText}>{hideTrayQua ? 'Show TRAY' : 'Hide TRAY'}</Text>
                     </Pressable>
-                    <Pressable onPress={logout} style={styles.signOutBtn}>
+                    <Pressable onPress={logout} style={[styles.signOutBtn, { paddingHorizontal: 10, paddingVertical: 6 }]}>
                         <Text style={styles.signOutText}>Sign out</Text>
                     </Pressable>
                 </View>
@@ -261,7 +278,7 @@ export function AdminMain() {
                         onScroll={handleMainScroll}
                         scrollEventThrottle={16}
                     >
-                        <View style={styles.sheetContainer}>
+                        <View style={[styles.sheetContainer, { minWidth: undefined, alignSelf: 'flex-start' }]}>
                             <GridHeader columns={visibleColumns} />
                             <View style={{ flex: 1 }}>
                                 <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
@@ -275,7 +292,7 @@ export function AdminMain() {
                                                 rowIndex={actualIndex}
                                                 onChange={() => { }} // Deprecated but required by types
                                                 onCellChange={handleChange}
-                                                onEnterPress={(columnIndex) => handleEnterPress(actualIndex, columnIndex)}
+                                                onEnterPress={handleEnterPress}
                                             />
                                         );
                                     })}
@@ -308,7 +325,7 @@ export function AdminMain() {
                                 onScroll={handleExtraScroll}
                                 scrollEventThrottle={16}
                             >
-                                <View style={styles.sheetContainer}>
+                                <View style={[styles.sheetContainer, { minWidth: undefined, alignSelf: 'flex-start' }]}>
                                     <GridHeader columns={visibleColumns} />
                                     <View style={{ flex: 1 }}>
                                         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
@@ -322,7 +339,7 @@ export function AdminMain() {
                                                         rowIndex={actualIndex}
                                                         onChange={() => { }} // Deprecated but required by types
                                                         onCellChange={handleChange}
-                                                        onEnterPress={(columnIndex) => handleEnterPress(actualIndex, columnIndex)}
+                                                        onEnterPress={handleEnterPress}
                                                     />
                                                 );
                                             })}
@@ -817,8 +834,8 @@ export function AdminOrders() {
                                         rowIndex={idx}
                                         onChange={() => { }} // Deprecated
                                         onCellChange={handleCellChange}
-                                        onEnterPress={(columnIndex) => handleEnterPress(idx, columnIndex)}
-                                        onRowPress={() => handleRowSelect(idx)}
+                                        onEnterPress={handleEnterPress}
+                                        onRowPress={handleRowSelect}
                                         isSelected={selectedRowIndex === idx}
                                     />
                                 ))}
@@ -885,6 +902,9 @@ export function ApprovalsTab() {
     const [selectedSubmission, setSelectedSubmission] = useState<any>(null);
     const [approvalData, setApprovalData] = useState<any[]>([]);
     const [showApprovalTable, setShowApprovalTable] = useState(false);
+    const [editAdj, setEditAdj] = useState(0);
+    const [editCash, setEditCash] = useState(0);
+    const [editOnline, setEditOnline] = useState(0);
     const [totals, setTotals] = useState<{ sku: number; mr: number; fr: number; sale: number; amount: number; order: number; remarkLeft: number }>({ sku: 0, mr: 0, fr: 0, sale: 0, amount: 0, order: 0, remarkLeft: 0 });
 
     async function refresh(d: Date | null = date) {
@@ -940,7 +960,30 @@ export function ApprovalsTab() {
         const data = await fetchDetailedSubmissionForApproval(submission.id);
         setApprovalData(data);
         setSelectedSubmission(submission);
+        setEditAdj(Number(submission.adjustment) || 0);
+        setEditCash(Number(submission.cash) || 0);
+        setEditOnline(Number(submission.online) || 0);
         setShowApprovalTable(true);
+    }
+
+    async function savePayments(currentAmount: number) {
+        if (!selectedSubmission) return;
+        try {
+            const { updateSubmissionPayments } = await import('../repositories/submissions');
+            const totalDue = (currentAmount + (Number(selectedSubmission.previous_balance) || 0)) - editAdj;
+            const remaining = totalDue - editCash - editOnline;
+
+            await updateSubmissionPayments(selectedSubmission.id, editCash, editOnline, remaining, editAdj);
+
+            // Update local state to reflect changes without full reload if possible, or just reload list
+            const { Alert } = await import('react-native');
+            Alert.alert('Success', 'Payments & Adjustment saved');
+            await refresh(); // Refresh list to get updated submission header data
+        } catch (e) {
+            console.error(e);
+            const { Alert } = await import('react-native');
+            Alert.alert('Error', 'Failed to save payments');
+        }
     }
 
     useEffect(() => { void refresh(null); }, []);
@@ -1046,13 +1089,6 @@ export function ApprovalsTab() {
                             <View style={{ minWidth: 1200 }}>
                                 <GridHeader columns={[
                                     { key: 'sku_name', title: 'SKU Name', width: 100 },
-                                    { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const },
-                                    { key: 'aw_rate', title: 'AW Rate', width: 70, align: 'right' as const },
-                                    { key: 'retail_rate', title: 'Retail Rate', width: 80, align: 'right' as const },
-                                    { key: 'db_rate', title: 'DB Rate', width: 70, align: 'right' as const },
-                                    { key: 'shop_com', title: 'SHOP COM', width: 80, align: 'right' as const },
-                                    { key: 'db_com', title: 'DB COM', width: 70, align: 'right' as const },
-                                    { key: 'self', title: 'SELF', width: 60, align: 'right' as const },
                                     { key: 'sku', title: 'SKU', width: 60, align: 'right' as const },
                                     { key: 'mr', title: 'MR', width: 60, align: 'right' as const },
                                     { key: 'fr', title: 'FR', width: 60, align: 'right' as const },
@@ -1060,7 +1096,9 @@ export function ApprovalsTab() {
                                     { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const },
                                     { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const },
                                     { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const },
-                                    { key: 'percentage', title: 'PERCENTAGE', width: 80, align: 'right' as const },
+                                    { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const },
+                                    { key: 'self_comm_value', title: 'SELF COMM', width: 90, align: 'right' as const },
+                                    { key: 'percentage', title: '%', width: 60, align: 'right' as const },
                                     { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const }
                                 ]} />
                                 <ScrollView style={{ maxHeight: 500 }} nestedScrollEnabled>
@@ -1069,13 +1107,6 @@ export function ApprovalsTab() {
                                             key={idx}
                                             columns={[
                                                 { key: 'sku_name', title: 'SKU Name', width: 100, editable: false },
-                                                { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const, editable: false },
-                                                { key: 'aw_rate', title: 'AW Rate', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'retail_rate', title: 'Retail Rate', width: 80, align: 'right' as const, editable: false },
-                                                { key: 'db_rate', title: 'DB Rate', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'shop_com', title: 'SHOP COM', width: 80, align: 'right' as const, editable: false },
-                                                { key: 'db_com', title: 'DB COM', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'self', title: 'SELF', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'mr', title: 'MR', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'fr', title: 'FR', width: 60, align: 'right' as const, editable: false },
@@ -1083,13 +1114,119 @@ export function ApprovalsTab() {
                                                 { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const, editable: false },
-                                                { key: 'percentage', title: 'PERCENTAGE', width: 80, align: 'right' as const, editable: false },
+                                                { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const, editable: false },
+                                                { key: 'self_comm_value', title: 'SELF COMM', width: 90, align: 'right' as const, editable: false },
+                                                { key: 'percentage', title: '%', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const, editable: false }
                                             ]}
                                             row={row}
+                                            rowIndex={idx}
                                             onChange={() => { }}
                                         />
                                     ))}
+                                    {/* Totals Row */}
+                                    {(() => {
+                                        const totalVals = approvalData.reduce((acc, row) => ({
+                                            sku: acc.sku + (Number(row.sku) || 0),
+                                            mr: acc.mr + (Number(row.mr) || 0),
+                                            fr: acc.fr + (Number(row.fr) || 0),
+                                            sale: acc.sale + (Number(row.sale) || 0),
+                                            mr_value: acc.mr_value + (Number(row.mr_value) || 0),
+                                            fr_value: acc.fr_value + (Number(row.fr_value) || 0),
+                                            sale_amount: acc.sale_amount + (Number(row.sale_amount) || 0),
+                                            db_comm_value: acc.db_comm_value + (Number(row.db_comm_value) || 0),
+                                            self_comm_value: acc.self_comm_value + (Number(row.self_comm_value) || 0),
+                                            order_qty: acc.order_qty + (Number(row.order_qty) || 0),
+                                        }), { sku: 0, mr: 0, fr: 0, sale: 0, mr_value: 0, fr_value: 0, sale_amount: 0, db_comm_value: 0, self_comm_value: 0, order_qty: 0 });
+
+                                        const totalPercentage = totalVals.sale_amount !== 0 ? ((totalVals.mr_value * 100) / totalVals.sale_amount).toFixed(2) : '0.00';
+
+                                        // Payment Calcs
+                                        const TA = totalVals.sale_amount;
+                                        const PB = Number(selectedSubmission.previous_balance) || 0;
+                                        const sum = TA + PB;
+                                        const AD = editAdj;
+                                        const totalDue = sum - AD;
+                                        const CA = editCash;
+                                        const ON = editOnline;
+                                        const bal = totalDue - (CA + ON);
+
+                                        return (
+                                            <View>
+                                                <View style={{ flexDirection: 'row', backgroundColor: '#f3f4f6', borderTopWidth: 2, borderColor: '#e5e7eb', height: 40, alignItems: 'center' }}>
+                                                    <Text style={{ width: 100, paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>TOTAL</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.sku}</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.mr}</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.fr}</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.sale}</Text>
+                                                    <Text style={{ width: 80, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.mr_value.toFixed(2)}</Text>
+                                                    <Text style={{ width: 80, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.fr_value.toFixed(2)}</Text>
+                                                    <Text style={{ width: 100, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#059669' }}>{TA.toFixed(2)}</Text>
+                                                    <Text style={{ width: 90, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.db_comm_value.toFixed(2)}</Text>
+                                                    <Text style={{ width: 90, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.self_comm_value.toFixed(2)}</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#6b7280' }}>{totalPercentage}%</Text>
+                                                    <Text style={{ width: 60, textAlign: 'right', paddingHorizontal: 8, fontWeight: '700', fontSize: 13, color: '#374151' }}>{totalVals.order_qty}</Text>
+                                                </View>
+
+                                                <View style={{ marginTop: 20, alignItems: 'flex-end', paddingRight: 20, paddingBottom: 40 }}>
+                                                    <View style={{ width: 300, gap: 4 }}>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                            <Text style={{ fontWeight: '600', width: 60 }}>PRE.</Text>
+                                                            <Text style={{ width: 100, textAlign: 'right', borderBottomWidth: 1, borderColor: '#ccc' }}>{PB.toFixed(2)}</Text>
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                            <Text style={{ fontWeight: '600', width: 60 }}>TA</Text>
+                                                            <Text style={{ width: 100, textAlign: 'right', borderBottomWidth: 1, borderColor: '#ccc' }}>{TA.toFixed(2)}</Text>
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 }}>
+                                                            <Text style={{ fontWeight: '700', fontSize: 16 }}>{(sum).toFixed(2)}</Text>
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                                                            <Text style={{ fontWeight: '600', width: 60 }}>ADJ</Text>
+                                                            <TextInput
+                                                                value={String(editAdj)}
+                                                                onChangeText={(t) => setEditAdj(Number(t) || 0)}
+                                                                keyboardType="numeric"
+                                                                style={{ width: 100, textAlign: 'right', borderWidth: 1, borderColor: '#ccc', borderRadius: 4, padding: 4 }}
+                                                            />
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 }}>
+                                                            <Text style={{ fontWeight: '700', fontSize: 16 }}>{(totalDue).toFixed(2)}</Text>
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                                                            <Text style={{ fontWeight: '600', width: 60 }}>CASH</Text>
+                                                            <TextInput
+                                                                value={String(editCash)}
+                                                                onChangeText={(t) => { const v = Number(t) || 0; setEditCash(v); setEditOnline(Math.max(totalDue - v, 0)); }}
+                                                                keyboardType="numeric"
+                                                                style={{ width: 100, textAlign: 'right', borderWidth: 1, borderColor: '#ccc', borderRadius: 4, padding: 4 }}
+                                                            />
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                            <Text style={{ fontWeight: '600', width: 60 }}>ONLINE</Text>
+                                                            <TextInput
+                                                                value={String(editOnline)}
+                                                                onChangeText={(t) => { const v = Number(t) || 0; setEditOnline(v); setEditCash(Math.max(totalDue - v, 0)); }}
+                                                                keyboardType="numeric"
+                                                                style={{ width: 100, textAlign: 'right', borderWidth: 1, borderColor: '#ccc', borderRadius: 4, padding: 4 }}
+                                                            />
+                                                        </View>
+                                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, borderTopWidth: 2, borderColor: '#333', paddingTop: 4 }}>
+                                                            <Text style={{ fontWeight: '700', width: 60 }}>BAL.</Text>
+                                                            <Text style={{ width: 100, textAlign: 'right', fontWeight: '700', fontSize: 16 }}>{bal.toFixed(2)}</Text>
+                                                        </View>
+
+                                                        <Pressable
+                                                            onPress={() => savePayments(TA)}
+                                                            style={{ marginTop: 16, backgroundColor: '#0ea5e9', padding: 8, borderRadius: 6, alignItems: 'center' }}
+                                                        >
+                                                            <Text style={{ color: 'white', fontWeight: '600' }}>Save Payments</Text>
+                                                        </Pressable>
+                                                    </View>
+                                                </View>
+                                            </View>
+                                        );
+                                    })()}
                                 </ScrollView>
                             </View>
                         </ScrollView>
@@ -1324,7 +1461,7 @@ export default function Admin() {
                 <Tab.Screen name="Orders" component={AdminOrders} />
                 <Tab.Screen name="Rates & Sequence" component={RatesSequenceTab} />
                 <Tab.Screen name="Total" component={TotalsTab} />
-                <Tab.Screen name="Export" component={ExportTab} />
+                <Tab.Screen name="Reporting" component={ReportingTab} />
                 <Tab.Screen name="Settings" component={SettingsTab} />
                 <Tab.Screen name="Workers" component={WorkersTab} />
                 <Tab.Screen name="Ranking" component={RankingTab} />
@@ -1989,68 +2126,217 @@ function RatesSequenceTab() {
     );
 }
 
-export function ExportTab() {
+export function ReportingTab() {
 
-    async function exportRange(days: number) {
-        const now = new Date();
-        const end = now.toISOString().slice(0, 10);
-        const startDate = new Date(now.getTime());
-        startDate.setDate(now.getDate() - (days - 1));
-        const start = startDate.toISOString().slice(0, 10);
-        const submissions = await fetchSubmissionsInRange(start, end);
+    const [location, setLocation] = useState<string | null>(null);
+    const [startDate, setStartDate] = useState<Date>(new Date());
+    const [endDate, setEndDate] = useState<Date>(new Date());
 
-        // Build sheets
-        const sheetSub = [['id', 'for_date', 'worker', 'status', 'total_sku', 'total_mr', 'total_fr', 'total_sale', 'total_amount', 'cash', 'online', 'previous_balance', 'total_due', 'remaining_due']];
-        const sheetLines = [['submission_id', 'name', 'sku', 'mr', 'fr', 'delb_rate', 'sale', 'amount', 'ordering']];
-        for (const s of submissions) {
-            sheetSub.push([s.id, s.for_date, s.worker, s.status, String(s.total_sku || 0), String(s.total_mr || 0), String(s.total_fr || 0), String(s.total_sale || 0), String(s.total_amount || 0), String(s.cash || 0), String(s.online || 0), String(s.previous_balance || 0), String(s.total_due || 0), String(s.remaining_due || 0)]);
-            const lines = await fetchLinesForSubmission(s.id);
-            for (const l of lines) {
-                sheetLines.push([s.id, l.name, String(l.sku || 0), String(l.mr || 0), String(l.fr || 0), String(l.delb_rate || 0), String(l.sale || 0), String(l.amount || 0), l.ordering || '']);
-            }
-        }
-        const totals = await fetchApprovedTotalsBySku(null);
-        const sheetTotals = [['name', 't_sku', 't_mr', 't_fr', 't_sale', 'amount']];
-        totals.forEach(t => sheetTotals.push([t.name, String(t.t_sku), String(t.t_mr), String(t.t_fr), String(t.t_sale), String(t.amount)]));
-        const sheetSummary = [['range_start', start], ['range_end', end], ['num_submissions', submissions.length]];
+    // UI States
+    const [showStartPicker, setShowStartPicker] = useState<boolean>(false);
+    const [showEndPicker, setShowEndPicker] = useState<boolean>(false);
+    const [showLocationDropdown, setShowLocationDropdown] = useState(false);
+    const [workers, setWorkers] = useState<Array<{ id: number; username: string; label?: string }>>([]);
 
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetSub), 'Submissions');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetLines), 'Lines');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetTotals), 'Totals');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetSummary), 'Summary');
-        const wbout = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
-        const filename = `export_${start}_to_${end}.xlsx`;
+    // Data State
+    const [reportRows, setReportRows] = useState<any[]>([]);
+    const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        (async () => {
+            const w = await getWorkerDetails();
+            setWorkers(w.map(worker => ({ ...worker, label: worker.location || worker.username })));
+        })();
+    }, []);
+
+    async function generateView() {
+        setLoading(true);
         try {
-            if (Platform.OS === 'android' && FileSystem.StorageAccessFramework) {
-                const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-                if (perm.granted) {
-                    const dirUri = perm.directoryUri;
-                    const fileUri = await FileSystem.StorageAccessFramework.createFileAsync(dirUri, filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-                    await FileSystem.writeAsStringAsync(fileUri, wbout, { encoding: FileSystem.EncodingType.Base64 as any });
-                    Alert.alert('Saved', `Excel saved to selected folder as ${filename}`);
-                    return;
+            const start = startDate.toISOString().slice(0, 10);
+            const end = endDate.toISOString().slice(0, 10);
+
+            // Fetch submissions
+            const submissions = await fetchSubmissionsInRange(start, end);
+
+            // Filter by location
+            const filteredSubmissions = location
+                ? submissions.filter(s => s.worker === location || s.worker_id === Number(location))
+                : submissions;
+
+            if (filteredSubmissions.length === 0) {
+                setReportRows([]);
+                Alert.alert('No Data', 'No submissions found for this period/location.');
+                setLoading(false);
+                return;
+            }
+
+            // Consolidate Data
+            const pivot: Record<string, any> = {};
+            // Initialize with default SKUs to ensure full list
+            for (const name of DEFAULT_SKUS) {
+                pivot[name] = { name, sku: 0, mr: 0, fr: 0, delb_rate: 0, sale: 0, amount: 0, ordering: 0 };
+            }
+
+            for (const s of filteredSubmissions) {
+                const lines = await fetchLinesForSubmission(s.id);
+                for (const l of lines) {
+                    if (!pivot[l.name]) {
+                        pivot[l.name] = { name: l.name, sku: 0, mr: 0, fr: 0, delb_rate: 0, sale: 0, amount: 0, ordering: 0 };
+                    }
+                    // Sum up values
+                    pivot[l.name].sku += (Number(l.sku) || 0);
+                    pivot[l.name].mr += (Number(l.mr) || 0);
+                    pivot[l.name].fr += (Number(l.fr) || 0);
+                    pivot[l.name].sale += (Number(l.sale) || 0);
+                    pivot[l.name].amount += (Number(l.amount) || 0);
+                    pivot[l.name].ordering += (Number(l.ordering) || 0);
+
+                    // Rate is tricky for ranges. We'll use the latest or just 0. 
+                    // Detailed table has 'delb_rate'. If it varies, summing is wrong. 
+                    // Let's use the rate from the last record or just keep it 0 to indicate "N/A" for range.
+                    // Or average? Cost * Qty? 
+                    // Total Amount is correct sum. Total Sale is correct sum.
+                    // Implied Rate = Total Amount / Total Sale (if sale > 0).
+                    // Let's try to calculate implied rate for display
                 }
             }
-            // Fallback: save to app documents and open share sheet
-            const fileUri = (FileSystem.documentDirectory || FileSystem.cacheDirectory) + filename;
-            await FileSystem.writeAsStringAsync(fileUri, wbout, { encoding: FileSystem.EncodingType.Base64 as any });
-            if (await Sharing.isAvailableAsync()) {
-                await Sharing.shareAsync(fileUri);
-            } else {
-                Alert.alert('Saved', `CSV saved at ${fileUri}`);
-            }
+
+            // Post-process implied rate
+            Object.values(pivot).forEach(row => {
+                if (row.sale > 0) {
+                    row.delb_rate = Number((row.amount / row.sale).toFixed(2));
+                }
+            });
+
+            setReportRows(Object.values(pivot));
+
         } catch (e: any) {
-            Alert.alert('Export failed', String(e?.message || e));
+            console.error(e);
+            Alert.alert('Error', 'Failed to generate report');
+        } finally {
+            setLoading(false);
         }
     }
+
+    const selectedWorkerLabel = workers.find(w => w.username === location)?.label || location || 'Select Location';
+
     return (
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff', padding: 16 }}>
-            <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 12 }}>Export CSV</Text>
-            <View style={{ gap: 12 }}>
-                <Pressable onPress={() => exportRange(1)} style={{ padding: 12, backgroundColor: '#0ea5e9', borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center' }}>Download Today</Text></Pressable>
-                <Pressable onPress={() => exportRange(7)} style={{ padding: 12, backgroundColor: '#10b981', borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center' }}>Download Last 7 Days</Text></Pressable>
-                <Pressable onPress={() => exportRange(30)} style={{ padding: 12, backgroundColor: '#f59e0b', borderRadius: 8 }}><Text style={{ color: '#111827', textAlign: 'center' }}>Download Last 30 Days</Text></Pressable>
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
+            <View style={{ padding: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderColor: '#e2e8f0' }}>
+                <Text style={{ fontSize: 20, fontWeight: 'bold', marginBottom: 16, color: '#1e293b' }}>Consolidated Report</Text>
+
+                {/* Controls Container */}
+                <View style={{ gap: 12 }}>
+                    {/* Location */}
+                    <View style={{ zIndex: 1000 }}>
+                        <Pressable
+                            onPress={() => setShowLocationDropdown(!showLocationDropdown)}
+                            style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, backgroundColor: '#f8fafc' }}
+                        >
+                            <Text style={{ color: location ? '#0f172a' : '#64748b' }}>{selectedWorkerLabel}</Text>
+                            <Feather name="chevron-down" size={18} color="#64748b" />
+                        </Pressable>
+                        {showLocationDropdown && (
+                            <View style={{ position: 'absolute', top: '100%', left: 0, right: 0, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, marginTop: 4, backgroundColor: 'white', elevation: 5, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 4 }}>
+                                <Pressable onPress={() => { setLocation(null); setShowLocationDropdown(false); }} style={{ padding: 12, borderBottomWidth: 1, borderColor: '#f1f5f9' }}>
+                                    <Text style={{ color: !location ? '#0ea5e9' : '#334155' }}>All Locations</Text>
+                                </Pressable>
+                                {workers.map(w => (
+                                    <Pressable key={w.id} onPress={() => { setLocation(w.username); setShowLocationDropdown(false); }} style={{ padding: 12, borderBottomWidth: 1, borderColor: '#f1f5f9' }}>
+                                        <Text style={{ color: location === w.username ? '#0ea5e9' : '#334155' }}>{w.label}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        )}
+                    </View>
+
+                    {/* Dates */}
+                    <View style={{ flexDirection: 'row', gap: 12 }}>
+                        <Pressable onPress={() => setShowStartPicker(true)} style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, backgroundColor: '#f8fafc' }}>
+                            <View>
+                                <Text style={{ fontSize: 10, color: '#64748b' }}>START</Text>
+                                <Text style={{ color: '#0f172a' }}>{startDate.toLocaleDateString()}</Text>
+                            </View>
+                            <Feather name="calendar" size={16} color="#64748b" />
+                        </Pressable>
+                        <Pressable onPress={() => setShowEndPicker(true)} style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, backgroundColor: '#f8fafc' }}>
+                            <View>
+                                <Text style={{ fontSize: 10, color: '#64748b' }}>END</Text>
+                                <Text style={{ color: '#0f172a' }}>{endDate.toLocaleDateString()}</Text>
+                            </View>
+                            <Feather name="calendar" size={16} color="#64748b" />
+                        </Pressable>
+                    </View>
+
+                    {/* Action */}
+                    <Pressable
+                        onPress={generateView}
+                        disabled={loading}
+                        style={{ backgroundColor: '#0ea5e9', padding: 14, borderRadius: 8, alignItems: 'center' }}
+                    >
+                        {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: 'white', fontWeight: 'bold' }}>View Report</Text>}
+                    </Pressable>
+                </View>
+            </View>
+
+            {/* Pickers */}
+            {showStartPicker && (
+                <DateTimePicker value={startDate} mode="date" onChange={(e: any, d?: Date) => { setShowStartPicker(false); if (d) setStartDate(d); }} />
+            )}
+            {showEndPicker && (
+                <DateTimePicker value={endDate} mode="date" onChange={(e: any, d?: Date) => { setShowEndPicker(false); if (d) setEndDate(d); }} />
+            )}
+
+            {/* Table Area */}
+            <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 16 }}>
+                <View style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 12, overflow: 'hidden', flex: 1 }}>
+                    <ScrollView horizontal bounces={false}>
+                        <View style={{ minWidth: 1000 }}>
+                            <GridHeader columns={[
+                                { key: 'name', title: 'SKU', width: 80 },
+                                { key: 'sku', title: 'SKU', width: 50, align: 'right' as const },
+                                { key: 'mr', title: 'MR', width: 50, align: 'right' as const },
+                                { key: 'fr', title: 'FR', width: 50, align: 'right' as const },
+                                { key: 'delb_rate', title: 'RATE', width: 60, align: 'right' as const },
+                                { key: 'sale', title: 'SALE', width: 50, align: 'right' as const },
+                                { key: 'amount', title: 'AMT', width: 60, align: 'right' as const },
+                                { key: 'ordering', title: 'ORD', width: 50, align: 'right' as const },
+                            ]} />
+                            <ScrollView style={{ height: '100%' }}>
+                                {reportRows.map((r, idx) => (
+                                    <GridRow key={r.name + idx} columns={[
+                                        { key: 'name', title: 'SKU', width: 80, editable: false },
+                                        { key: 'sku', title: 'SKU', width: 50, align: 'right' as const, editable: false },
+                                        { key: 'mr', title: 'MR', width: 50, align: 'right' as const, editable: false },
+                                        { key: 'fr', title: 'FR', width: 50, align: 'right' as const, editable: false },
+                                        { key: 'delb_rate', title: 'RATE', width: 60, align: 'right' as const, editable: false },
+                                        { key: 'sale', title: 'SALE', width: 50, align: 'right' as const, editable: false },
+                                        { key: 'amount', title: 'AMT', width: 60, align: 'right' as const, editable: false },
+                                        { key: 'ordering', title: 'ORD', width: 50, align: 'right' as const, editable: false },
+                                    ]} row={r} rowIndex={idx} onChange={() => { }} />
+                                ))}
+                            </ScrollView>
+                        </View>
+                    </ScrollView>
+
+                    {/* Fixed Footer for Grand Totals */}
+                    {reportRows.length > 0 && (
+                        <View style={{ padding: 12, borderTopWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc' }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                                <Text style={{ fontSize: 16, fontWeight: 'bold' }}>Total Sales</Text>
+                                <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#059669' }}>
+                                    {reportRows.reduce((s, r) => s + (Number(r.sale) || 0), 0)}
+                                </Text>
+                            </View>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                                <Text style={{ fontSize: 16, fontWeight: 'bold' }}>Total Amount</Text>
+                                <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#2563eb' }}>
+                                    ₹{reportRows.reduce((s, r) => s + (Number(r.amount) || 0), 0).toFixed(2)}
+                                </Text>
+                            </View>
+                        </View>
+                    )}
+                </View>
             </View>
         </SafeAreaView>
     );
@@ -2202,6 +2488,7 @@ export function TotalsTab() {
                                             row={{ ...r, t_sale: tSku - (tMr + tFr), t_mr_value: tMrValue, t_fr_value: tFrValue, t_amount: tAmount, t_db_comm: tDbComm, percentage, remark }}
                                             onChange={() => { }}
                                             onRowPress={() => handleRowSelect(idx)}
+                                            rowIndex={idx}
                                             isSelected={selectedRowIndex === idx}
                                         />
                                     );
@@ -2340,6 +2627,7 @@ export function TotalsTab() {
                                                     row={{ ...r, t_sale: tSku - (tMr + tFr), t_mr_value: tMrValue, t_fr_value: tFrValue, t_amount: tAmount, t_db_comm: tDbComm, percentage, remark }}
                                                     onChange={() => { }}
                                                     onRowPress={() => handleRowSelect(idx + mainRows.length)}
+                                                    rowIndex={idx + mainRows.length}
                                                     isSelected={selectedRowIndex === (idx + mainRows.length)}
                                                 />
                                             );
@@ -2510,8 +2798,8 @@ function WorkersTab() {
     useEffect(() => { (async () => setRows(await fetchTodaySubmissionStatus(today)))(); }, []);
 
     async function loadApprovalData(workerId: number) {
-        const { fetchDetailedSubmissionForApproval, getPendingSubmissionId } = await import('../repositories/submissions');
-        const sid = await getPendingSubmissionId(workerId, today);
+        const { fetchDetailedSubmissionForApproval, findSubmissionId } = await import('../repositories/submissions');
+        const sid = await findSubmissionId(workerId, today);
 
         if (sid) {
             const data = await fetchDetailedSubmissionForApproval(sid);
@@ -2556,6 +2844,14 @@ function WorkersTab() {
             } else {
                 row.percentage = 0;
             }
+
+            // Recalculate DB Comm Value = Sale * DB Comm Rate
+            const dbComRate = Number(row.db_com) || 0;
+            row.db_comm_value = Number((row.sale * dbComRate).toFixed(2));
+
+            // Recalculate Self Comm Value = Sale * Self Rate
+            const selfRate = Number(row.self) || 0;
+            row.self_comm_value = Number((row.sale * selfRate).toFixed(2));
         }
 
         newData[rowIndex] = row;
@@ -2593,7 +2889,6 @@ function WorkersTab() {
             await updateSubmissionTotals(currentSubmissionId, totals);
 
             Alert.alert('Success', 'Submission updated');
-            setShowApprovalTable(false);
             // Refresh list
             setRows(await fetchTodaySubmissionStatus(today));
         } catch (e) {
@@ -2693,13 +2988,6 @@ function WorkersTab() {
                             <View style={{ minWidth: 1200 }}>
                                 <GridHeader columns={[
                                     { key: 'sku_name', title: 'SKU Name', width: 100 },
-                                    { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const },
-                                    { key: 'aw_rate', title: 'AW Rate', width: 70, align: 'right' as const },
-                                    { key: 'retail_rate', title: 'Retail Rate', width: 80, align: 'right' as const },
-                                    { key: 'db_rate', title: 'DB Rate', width: 70, align: 'right' as const },
-                                    { key: 'shop_com', title: 'SHOP COM', width: 80, align: 'right' as const },
-                                    { key: 'db_com', title: 'DB COM', width: 70, align: 'right' as const },
-                                    { key: 'self', title: 'SELF', width: 60, align: 'right' as const },
                                     { key: 'sku', title: 'SKU', width: 60, align: 'right' as const },
                                     { key: 'mr', title: 'MR', width: 60, align: 'right' as const },
                                     { key: 'fr', title: 'FR', width: 60, align: 'right' as const },
@@ -2707,6 +2995,7 @@ function WorkersTab() {
                                     { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const },
                                     { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const },
                                     { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const },
+                                    { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const },
                                     { key: 'percentage', title: '%', width: 60, align: 'right' as const },
                                     { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const }
                                 ]} />
@@ -2717,13 +3006,6 @@ function WorkersTab() {
                                             rowIndex={idx}
                                             columns={[
                                                 { key: 'sku_name', title: 'SKU Name', width: 100, editable: false },
-                                                { key: 'mrp', title: 'MRP', width: 60, align: 'right' as const, editable: false },
-                                                { key: 'aw_rate', title: 'AW Rate', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'retail_rate', title: 'Retail Rate', width: 80, align: 'right' as const, editable: false },
-                                                { key: 'db_rate', title: 'DB Rate', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'shop_com', title: 'SHOP COM', width: 80, align: 'right' as const, editable: false },
-                                                { key: 'db_com', title: 'DB COM', width: 70, align: 'right' as const, editable: false },
-                                                { key: 'self', title: 'SELF', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'sku', title: 'SKU', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
                                                 { key: 'mr', title: 'MR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
                                                 { key: 'fr', title: 'FR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' },
@@ -2731,6 +3013,7 @@ function WorkersTab() {
                                                 { key: 'mr_value', title: 'MR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const, editable: false },
+                                                { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const, editable: false },
                                                 { key: 'percentage', title: '%', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' }
                                             ]}

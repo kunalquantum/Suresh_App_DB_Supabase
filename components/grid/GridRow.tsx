@@ -9,22 +9,22 @@ type Props = {
 	row: Record<string, any>;
 	onChange: (key: string, value: string) => void;
 	onCellChange?: (rowIndex: number, key: string, value: string) => void;
-	onEnterPress?: (columnIndex: number) => void;
-	onRowPress?: () => void;
-	isSelected?: boolean;
 	rowIndex: number;
+	isSelected?: boolean;
+	onEnterPress?: (rowIndex: number, columnIndex: number) => void;
+	onRowPress?: (rowIndex: number) => void;
 };
 
 function GridRowBase({ columns, row, onChange, onCellChange, onEnterPress, onRowPress, isSelected, rowIndex }: Props) {
 	const handleEnterPress = (columnIndex: number) => {
 		if (onEnterPress) {
-			onEnterPress(columnIndex);
+			onEnterPress(rowIndex, columnIndex);
 		}
 	};
 
 	const handleRowPress = () => {
 		if (onRowPress) {
-			onRowPress();
+			onRowPress(rowIndex);
 		}
 	};
 

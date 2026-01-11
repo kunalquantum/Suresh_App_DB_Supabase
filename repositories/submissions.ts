@@ -255,6 +255,8 @@ export type PendingSubmission = {
     online: number;
     total_due: number;
     remaining_due: number;
+    previous_balance: number;
+    adjustment: number;
 };
 
 export async function fetchPendingSubmissions(): Promise<PendingSubmission[]> {
@@ -269,6 +271,8 @@ export async function fetchPendingSubmissions(): Promise<PendingSubmission[]> {
             online,
             total_due,
             remaining_due,
+            previous_balance,
+            adjustment,
             users ( username, location )
         `)
         .eq('status', 'pending')
@@ -285,7 +289,9 @@ export async function fetchPendingSubmissions(): Promise<PendingSubmission[]> {
         cash: s.cash,
         online: s.online,
         total_due: s.total_due,
-        remaining_due: s.remaining_due
+        remaining_due: s.remaining_due,
+        previous_balance: s.previous_balance || 0,
+        adjustment: s.adjustment || 0
     }));
 
     // Manual sort by worker name since we couldn't easily join-sort
@@ -317,11 +323,12 @@ export async function updateSubmissionPayments(
     id: number,
     cash: number,
     online: number,
-    remainingDue: number
+    remainingDue: number,
+    adjustment: number
 ): Promise<void> {
     const { error } = await supabase
         .from('submissions')
-        .update({ cash, online, remaining_due: remainingDue })
+        .update({ cash, online, remaining_due: remainingDue, adjustment })
         .eq('id', id);
     if (error) throw error;
 }
@@ -546,8 +553,26 @@ export async function fetchDetailedSubmissionForApproval(
         const sku = Number(line.sku || 0);
         const mr = Number(line.mr || 0);
 
+        // Match Formula: (MR Value * 100) / Amount
+        // MR Value = MR * DB Rate
+        const mrValue = mr * db_rate;
+        const lineAmount = line.amount || 0; // The stored 'amount' from worker submission
+
+        // Calculate DB Commission Value = DB Com Rate * Sale
+        // db_com (rate) is (retail_rate - db_rate)
+        const dbComRate = Number((retail_rate - db_rate).toFixed(2));
+        const sale = line.sale || 0;
+        const dbCommValue = Number((dbComRate * sale).toFixed(2));
+
+        // Calculate Self Value = Self Rate * Sale
+        // Self Rate = (db_rate - aw_rate)
+        const selfRate = Number((db_rate - aw_rate).toFixed(2));
+        const selfCommValue = Number((selfRate * sale).toFixed(2));
+
         let percentage = 0;
-        if (sku > 0) percentage = Number(((mr * 100.0) / sku).toFixed(2));
+        if (lineAmount !== 0) {
+            percentage = Number(((mrValue * 100.0) / lineAmount).toFixed(2));
+        }
 
         return {
             sku_name: line.name,
@@ -556,15 +581,17 @@ export async function fetchDetailedSubmissionForApproval(
             retail_rate,
             db_rate,
             shop_com: Number((mrp - retail_rate).toFixed(2)),
-            db_com: Number((retail_rate - db_rate).toFixed(2)),
-            self: Number((db_rate - aw_rate).toFixed(2)),
+            db_com: dbComRate,
+            self: selfRate,
             sku,
             mr,
             fr: line.fr || 0,
-            sale: line.sale || 0,
+            sale: sale,
             mr_value: Number((mr * db_rate).toFixed(2)),
             fr_value: Number(((line.fr || 0) * db_rate).toFixed(2)),
             sale_amount: line.amount || 0,
+            db_comm_value: dbCommValue,
+            self_comm_value: selfCommValue,
             percentage,
             order_qty: line.ordering || '',
             _seq: seqMap.get(line.name) ?? 9999
@@ -638,14 +665,12 @@ export async function upsertOrderTotal(
     totalQty: number,
     carryover: number
 ): Promise<void> {
-    const date = new Date(forDate);
-    const dayOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][date.getDay()];
+
 
     const { error } = await supabase
         .from('order_totals')
         .upsert({
             date: forDate,
-            day_of_week: dayOfWeek,
             name,
             total_qty: totalQty,
             carryover
@@ -772,6 +797,9 @@ export async function syncWorkerOrdersToAdminTable(
             .eq('date', forDate)
             .eq('sku_name', line.name)
             .maybeSingle();
+
+
+
 
         if (fetchError) {
             console.error('[SyncOrders] Error converting fetch existing:', fetchError);
@@ -1110,4 +1138,63 @@ export async function upsertRemarkPlusData(
         }, { onConflict: 'date,sku_name' });
 
     if (error) throw error;
+}
+
+export async function fetchDetailedWorkerSubmission(
+    userId: number,
+    forDate: string
+): Promise<{
+    id: number;
+    total_sku: number;
+    total_mr: number;
+    total_fr: number;
+    total_sale: number;
+    total_amount: number;
+    cash: number;
+    online: number;
+    previous_balance: number;
+    total_due: number;
+    remaining_due: number;
+    lines: Array<{
+        name: string;
+        sku: number | null;
+        mr: number | null;
+        fr: number | null;
+        delb_rate: number | null;
+        sale: number | null;
+        amount: number | null;
+        ordering: string | null;
+    }>;
+} | null> {
+    const { data, error } = await supabase
+        .from('submissions')
+        .select(`
+            id, total_sku, total_mr, total_fr, total_sale, total_amount, 
+            cash, online, previous_balance, total_due, remaining_due,
+            submission_lines ( name, sku, mr, fr, delb_rate, sale, amount, ordering )
+        `)
+        .eq('user_id', userId)
+        .eq('for_date', forDate)
+        .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+        ...data,
+        lines: data.submission_lines
+    };
+}
+
+export async function fetchLastClosingBalance(userId: number, beforeDate: string): Promise<number> {
+    const { data } = await supabase
+        .from('submissions')
+        .select('remaining_due')
+        .eq('user_id', userId)
+        .lt('for_date', beforeDate)
+        .order('for_date', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    return Number(data?.remaining_due || 0);
 }

@@ -8,7 +8,7 @@ import { GridRow } from '../components/grid/GridRow';
 import { useAuth } from '../auth/AuthContext';
 import { LabeledInput } from '../components/ui/LabeledInput';
 
-import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation, fetchLastSubmissionLines } from '../repositories/submissions';
+import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation, fetchLastSubmissionLines, fetchDetailedWorkerSubmission, fetchLastClosingBalance } from '../repositories/submissions';
 import { getWorkerRates, getSkuSequence, getWorkerDbRates } from '../repositories/rates';
 import { Feather, FontAwesome5, MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -32,6 +32,7 @@ const COLUMNS = [
     { key: 'fr', title: 'FR', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f8fafc' },
     { key: 'sale', title: 'SALE', width: 70, align: 'right' as const, editable: false, fontWeight: '600' as const, color: '#0891b2' },
     { key: 'amount', title: 'AMT', width: 90, align: 'right' as const, editable: false, fontWeight: '700' as const, color: '#059669' },
+    { key: 'percent', title: '%', width: 60, align: 'right' as const, editable: false, color: '#6b7280' },
     { key: 'order', title: 'ORD', width: 60, align: 'right' as const, color: '#d97706' },
 ];
 
@@ -47,12 +48,15 @@ const getDayOfWeek = (date: Date): string => {
 
 // Function to get the correct image for each SKU
 const getSkuImage = (skuName?: string) => {
-    if (!skuName) return require('../assets/icon.png');
+    const cleanName = skuName?.trim();
+    if (!cleanName) return require('../assets/icon.png');
+    // console.log(`[Worker] Image lookup for: '${skuName}' -> '${cleanName}'`);
 
     // Map SKU names to their corresponding images (only for files that actually exist)
     const skuImageMap: { [key: string]: any } = {
         'LARGE 350': require('../assets/SKUs/Large 350.png'),
         'ECO 800': require('../assets/SKUs/Economy800.jpg'),
+        'HALF 150': require('../assets/SKUs/HALF150.jpg'),
         'BR 400': require('../assets/SKUs/BR 400.png'),
         'FRT 200': require('../assets/SKUs/FRT 200.png'),
         'H ATTA 200': require('../assets/SKUs/halfAtta200.png'),
@@ -62,38 +66,57 @@ const getSkuImage = (skuName?: string) => {
         'H SLICE 450': require('../assets/SKUs/H SLICE 450.png'),
         '600 GM': require('../assets/SKUs/600 GM.png'),
         'BR 200': require('../assets/SKUs/BR200 copy.png'),
-        'POP 250': require('../assets/SKUs/BR200.png'), // Using BR200 image for POP 250
+        'POP 250': require('../assets/SKUs/POP250.jpg'),
         'POP 500': require('../assets/SKUs/pop_500.png'),
-        'MG 200': require('../assets/SKUs/MG200.png'),
+        'MG 200': require('../assets/SKUs/MG_200.jpg'),
         'ATTA 400': require('../assets/SKUs/AT 400.png'),
         'BUN 70': require('../assets/SKUs/BUN70.png'),
         'A.KULCHA': require('../assets/SKUs/AK.png'),
         'M.KULCHA': require('../assets/SKUs/MK.png'),
         'BUR 200': require('../assets/SKUs/BUR200.png'),
         'BUR 100': require('../assets/SKUs/Burger100.png'),
-        'PAV 250': require('../assets/SKUs/PAV250.png'),
-        'GAR 300': require('../assets/SKUs/PAV250.png'), // Using PAV250 image for GAR 300
-        'BOMB.PAV': require('../assets/SKUs/Bombaypav.png'),
+        'PAV 250': require('../assets/SKUs/LADI PAV.png'),
+        'BOMB.PAV': require('../assets/SKUs/PAV250.png'),
         'VAN 50': require('../assets/SKUs/V450.png'),
         'CHO 50': require('../assets/SKUs/CHD50.png'),
         'M PIZZA 150': require('../assets/SKUs/MP150.png'),
-        'M BUN': require('../assets/SKUs/MP150.png'), // Using MP150 image for M BUN
-        'SLICE': require('../assets/SKUs/MP150.png'), // Using MP150 image for SLICE
-        "D'nt Worry": require('../assets/SKUs/MP150.png'), // Using MP150 image for D'nt Worry
-        'FINGER': require('../assets/SKUs/MP150.png'), // Using MP150 image for FINGER
+        'M BUN': require('../assets/SKUs/M.BUN.jpg'),
+        'SLICE': require('../assets/SKUs/H SLICE 450.png'),
+        "D'nt Worry": require('../assets/SKUs/Dont Worry.jpg'),
+        'FINGER': require('../assets/SKUs/MP150.png'),
         'TOAST': require('../assets/SKUs/MP150.png'), // Using MP150 image for TOAST
         'C.ROLL': require('../assets/SKUs/MP150.png'), // Using MP150 image for C.ROLL
     };
 
-    return skuImageMap[skuName] || require('../assets/icon.png');
+    return skuImageMap[cleanName] || require('../assets/icon.png');
 };
 
 // Helper function to recalculate amounts for a row (moved outside component for stability)
+
+// Stable no-op function for GridRow
+const NO_OP = () => { };
+
+// Helper function to recalculate amounts for a row (moved outside component for stability)
 const recalculateRowAmounts = (row: Line, dbRates: Record<string, number>): Line => {
+    // User requested formula: Sale = SKU - (MR + FR)
+    // And immediate calculation when any field is entered. 
+    // This logic does exactly that (subtracts 0 if empty).
     const sale = (Number(row.sku) || 0) - (Number(row.mr) || 0) - (Number(row.fr) || 0);
     const dbRate = dbRates[row.name] || 0;
     const amount = Number((sale * dbRate).toFixed(3));
-    return { ...row, sale: sale, amount: amount };
+
+    // Calculate percentage: (mrValue * 100) / amount
+    // mrValue = mr * dbRate
+    const mrVal = Number(row.mr) || 0;
+    const mrValue = mrVal * dbRate;
+
+    // Avoid division by zero if amount is 0
+    // If amount is 0, percentage is technically undefined/infinite, but we default to 0 for UI cleanly.
+    // Or if sale implies 0, maybe we should use 0.
+    const percentVal = amount !== 0 ? ((mrValue * 100.0) / amount).toFixed(2) : '0.00';
+    const percentStr = `${percentVal}%`;
+
+    return { ...row, sale: sale, amount: amount, percent: percentStr };
 };
 
 export default function Worker() {
@@ -207,7 +230,10 @@ export default function Worker() {
 
                 const missing = DEFAULT_SKUS.filter((n) => !ordered.includes(n));
                 const list = [...ordered, ...missing];
-                const uniqueList = Array.from(new Set(list));
+
+                // Remove duplicates/typos
+                const IGNORED = ['BUM 70', 'Dont Worry'];
+                const uniqueList = Array.from(new Set(list)).filter(n => !IGNORED.includes(n));
                 setSkuList(uniqueList);
                 setRows((prev) => {
                     const byName: Record<string, Line> = {};
@@ -250,31 +276,90 @@ export default function Worker() {
         return new Date(d.getTime() - offset).toISOString().slice(0, 10);
     };
 
-    // Prefill SKU from Yesterday's Admin Orders
+    // Load Data for Selected Date (Existing Submission OR New Template)
     useEffect(() => {
         if (!user) return;
         (async () => {
             try {
-                // User Request: sku should be populated from the location order table for that of the yesterdays order automatically
-                const d = new Date(date);
-                d.setDate(d.getDate() - 1);
-                const yesterdayStr = toLocalISOString(d);
+                const dateStr = toLocalISOString(date);
+                console.log(`[Worker] Loading data for: ${dateStr}`);
 
-                console.log(`[Worker] Loading SKU Supply from: ${yesterdayStr} for ${user.location}`);
+                // 1. Try to fetch existing submission for this date
+                const existing = await fetchDetailedWorkerSubmission(user.id, dateStr);
 
-                const lastOrderMap = await getAdminOrdersForLocation(yesterdayStr, user.location || '');
+                if (existing) {
+                    console.log(`[Worker] Found existing submission for ${dateStr}`);
+                    // Populate rows with existing data
+                    setRows((current) => {
+                        const lineMap = new Map();
+                        existing.lines.forEach(l => lineMap.set(l.name, l));
 
-                setRows((current) => current.map((r) => {
-                    // Update SKU with the order from yesterday's Admin Entry
-                    // We directly take the value from the map.
-                    const supply = lastOrderMap[r.name];
-                    const newSku = supply !== undefined ? supply : r.sku;
+                        return current.map(r => {
+                            const line = lineMap.get(r.name);
+                            if (line) {
+                                return {
+                                    ...r,
+                                    sku: Number(line.sku) || 0,
+                                    mr: Number(line.mr) || 0,
+                                    fr: Number(line.fr) || 0,
+                                    // delbRate: We might want to keep current rate or load from line. 
+                                    // Usually rate is fixed but line has it. 
+                                    // For now, let's keep the rate we loaded from config (r.delbRate) unless we want historical accuracy.
+                                    // The user focused on "data intact", so let's trust the saved values if possible, 
+                                    // but rows are already initialized with current rates.
+                                    sale: Number(line.sale) || 0,
+                                    amount: Number(line.amount) || 0,
+                                    order: line.ordering || ''
+                                };
+                            }
+                            return { ...r, sku: 0, mr: 0, fr: 0, sale: 0, amount: 0, order: '' };
+                        });
+                    });
 
-                    return { ...r, sku: newSku };
-                }));
+                    // Populate Payments
+                    setCash(existing.cash || 0);
+                    setOnline(existing.online || 0);
+                    setPrevBalance(existing.previous_balance || 0);
+
+                } else {
+                    console.log(`[Worker] No existing submission. Loading Default/Yesterday's Supply.`);
+                    // 2. No existing submission -> Reset to Defaults + Prefill Supply
+
+                    // Reset payments
+                    setCash(0);
+                    setOnline(0);
+                    // Leave prevBalance as is? Or reset? 
+                    // Usually we might want it to carry over, but if we change dates randomly, 
+                    // we probably shouldn't auto-guess unless we have a strong carry-over logic.
+                    // For now, user's request is "shown there like data for that date". 
+                    // If no data, maybe 0 is safe.
+                    // Fetch Last Closing Balance for this user (Today's remaining due -> Tomorrow's Prev Balance)
+                    const lastBalance = await fetchLastClosingBalance(user.id, dateStr);
+                    setPrevBalance(Math.round(lastBalance));
+
+                    // Fetch Yesterday's Supply
+                    const d = new Date(date);
+                    d.setDate(d.getDate() - 1);
+                    const yesterdayStr = toLocalISOString(d);
+                    const lastOrderMap = await getAdminOrdersForLocation(yesterdayStr, user.location || '');
+
+                    setRows((current) => current.map((r) => {
+                        const supply = lastOrderMap[r.name];
+                        // Reset everything but prefill SKU
+                        return {
+                            ...r,
+                            sku: supply !== undefined ? supply : 0,
+                            mr: 0,
+                            fr: 0,
+                            sale: 0,
+                            amount: 0,
+                            order: ''
+                        };
+                    }));
+                }
 
             } catch (err) {
-                console.error("Failed to load SKU supply:", err);
+                console.error("Failed to load worker data:", err);
             }
         })();
     }, [user, date]);
@@ -362,17 +447,47 @@ export default function Worker() {
     */
 
     const totals = useMemo(() => {
-        const sumMain = (k: keyof Line) => mainRows.reduce((s, r) => s + (Number((r as any)[k]) || 0), 0);
-        const sumExtra = (k: keyof Line) => extraRows.reduce((s, r) => s + (Number((r as any)[k]) || 0), 0);
-        return {
-            sku: sumMain('sku'),
-            mr: sumMain('mr'),
-            fr: sumMain('fr'),
-            sale: sumMain('sale'),
-            amount: sumMain('amount'),
-            extraAmount: sumExtra('amount'),
+        const calculateTotals = (currentRows: Line[]) => {
+            return currentRows.reduce((acc, r) => {
+                const mr = Number(r.mr) || 0;
+                // For mrValue calculation, we need dbRate. Since it's not in Line, we fetch from dbRates state using the closure.
+                // However, amount is already calculated as sale * dbRate.
+                // We can't back-calculate dbRate safely from amount/sale easily if sale is 0.
+                // Best is to look up dbRate.
+                const dbRate = dbRates[r.name] || 0;
+                const mrValue = mr * dbRate;
+
+                return {
+                    sku: acc.sku + (Number(r.sku) || 0),
+                    mr: acc.mr + mr,
+                    fr: acc.fr + (Number(r.fr) || 0),
+                    sale: acc.sale + (Number(r.sale) || 0),
+                    amount: acc.amount + (Number(r.amount) || 0),
+                    mrValue: acc.mrValue + mrValue
+                };
+            }, { sku: 0, mr: 0, fr: 0, sale: 0, amount: 0, mrValue: 0 });
         };
-    }, [rows, mainRows, extraRows]);
+
+        const main = calculateTotals(mainRows);
+        const extra = calculateTotals(extraRows);
+
+        return {
+            sku: main.sku,
+            mr: main.mr,
+            fr: main.fr,
+            sale: main.sale,
+            amount: main.amount,
+            mrValue: main.mrValue,
+            extraAmount: extra.amount,
+        };
+    }, [rows, mainRows, extraRows, dbRates]);
+
+    // Calculate total percentage: (Total MR Value * 100) / Total Amount
+    const totalPercentage = useMemo(() => {
+        const totalAmount = totals.amount;
+        if (totalAmount === 0) return '0.00';
+        return ((totals.mrValue * 100) / totalAmount).toFixed(2);
+    }, [totals]);
 
     const [prevBalance, setPrevBalance] = useState<number>(0);
     const [cash, setCash] = useState<number>(0);
@@ -382,6 +497,7 @@ export default function Worker() {
     const remainingBalance = totalBalance - (cash + online);
 
     const handleChange = useCallback((rowIndex: number, key: string, text: string) => {
+        setSubmitSuccess(false); // Reset success state on any change
         setRows((prev) => {
             const next = [...prev];
             const row = { ...next[rowIndex] } as any;
@@ -418,14 +534,14 @@ export default function Worker() {
     }, []);
 
     // Excel-like navigation: move to next row when Enter is pressed
-    function handleEnterPress(rowIndex: number, columnIndex: number) {
-        const nextRowIndex = rowIndex + 1;
-        if (nextRowIndex < mainRows.length + extraRows.length) {
-            // Logic to focus next row's cell could be implemented if refs are managed adequately
-            // For now, simpler implementation is just close keyboard or do nothing
-            // because strict ref management for 100+ inputs can be laggy in RN without optimization
-        }
-    }
+    const handleEnterPress = useCallback((rowIndex: number, columnIndex: number) => {
+        // const nextRowIndex = rowIndex + 1;
+        // if (nextRowIndex < mainRows.length + extraRows.length) {
+        // Logic to focus next row's cell could be implemented if refs are managed adequately
+        // For now, simpler implementation is just close keyboard or do nothing
+        // because strict ref management for 100+ inputs can be laggy in RN without optimization
+        // }
+    }, []);
 
     return (
         <SafeAreaView style={styles.container}>
@@ -477,6 +593,7 @@ export default function Worker() {
                         contentContainerStyle={[styles.scrollContent, { paddingBottom: 300 }]}
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
+                        removeClippedSubviews={true}
                     >
                         {/* Grid Section */}
                         <View style={styles.gridContainer}>
@@ -497,9 +614,9 @@ export default function Worker() {
                                                     columns={COLUMNS}
                                                     row={row as any}
                                                     rowIndex={originalIndex}
-                                                    onChange={() => { }} // Deprecated
+                                                    onChange={NO_OP}
                                                     onCellChange={handleChange}
-                                                    onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
+                                                    onEnterPress={handleEnterPress}
                                                 />
                                             );
                                         })}
@@ -512,6 +629,7 @@ export default function Worker() {
                                             <Text style={styles.totalsValue}>{totals.fr}</Text>
                                             <Text style={styles.totalsValue}>{totals.sale}</Text>
                                             <Text style={[styles.totalsValue, { color: '#059669', width: 90 }]}>{totals.amount.toFixed(3)}</Text>
+                                            <Text style={[styles.totalsValue, { width: 60, color: '#6b7280' }]}>{totalPercentage}%</Text>
                                             <View style={{ width: 60 }} />
                                         </View>
 
@@ -530,9 +648,9 @@ export default function Worker() {
                                                             columns={COLUMNS}
                                                             row={row as any}
                                                             rowIndex={originalIndex}
-                                                            onChange={() => { }} // Deprecated
+                                                            onChange={NO_OP}
                                                             onCellChange={handleChange}
-                                                            onEnterPress={(columnIndex) => handleEnterPress(originalIndex, columnIndex)}
+                                                            onEnterPress={handleEnterPress}
                                                         />
                                                     );
                                                 })}
@@ -567,7 +685,7 @@ export default function Worker() {
                                         <Text style={styles.paymentLabel}>Previous Balance</Text>
                                         <TextInput
                                             value={String(prevBalance)}
-                                            onChangeText={(t) => setPrevBalance(Math.round(Number(t) || 0))}
+                                            onChangeText={(t) => { setPrevBalance(Math.round(Number(t) || 0)); setSubmitSuccess(false); }}
                                             keyboardType="numeric"
                                             style={[styles.paymentInput, { color: '#d97706', backgroundColor: '#fffbeb' }]}
                                         />
@@ -587,7 +705,7 @@ export default function Worker() {
                                         <Text style={styles.paymentLabel}>Cash Paid</Text>
                                         <TextInput
                                             value={String(cash)}
-                                            onChangeText={(t) => setCash(Math.round(Number(t) || 0))}
+                                            onChangeText={(t) => { setCash(Math.round(Number(t) || 0)); setSubmitSuccess(false); }}
                                             keyboardType="numeric"
                                             style={[styles.paymentInput, { color: '#16a34a', backgroundColor: '#f0fdf4' }]}
                                         />
@@ -596,7 +714,7 @@ export default function Worker() {
                                         <Text style={styles.paymentLabel}>Online Paid</Text>
                                         <TextInput
                                             value={String(online)}
-                                            onChangeText={(t) => setOnline(Math.round(Number(t) || 0))}
+                                            onChangeText={(t) => { setOnline(Math.round(Number(t) || 0)); setSubmitSuccess(false); }}
                                             keyboardType="numeric"
                                             style={[styles.paymentInput, { color: '#16a34a', backgroundColor: '#f0fdf4' }]}
                                         />
@@ -633,9 +751,8 @@ export default function Worker() {
                                     });
 
                                     setSubmitSuccess(true);
-                                    setTimeout(() => {
-                                        setSubmitSuccess(false);
-                                    }, 2000);
+                                    // Scroll to top
+                                    mainContentScrollRef.current?.scrollTo({ y: 0, animated: true });
 
                                 } catch (error) {
                                     console.error('Failed to submit:', error);
@@ -652,7 +769,7 @@ export default function Worker() {
                         >
                             <Feather name={submitSuccess ? "check-circle" : "send"} size={20} color="white" style={{ marginRight: 8 }} />
                             <Text style={styles.submitText}>
-                                {isSubmitting ? 'SENDING...' : submitSuccess ? 'SUBMITTED' : 'SUBMIT REPORT'}
+                                {isSubmitting ? 'SENDING...' : submitSuccess ? 'SUBMITTED' : 'Okay'}
                             </Text>
                         </Pressable>
 
@@ -755,7 +872,7 @@ export default function Worker() {
                                 ) : (
                                     <ImageBackground
                                         source={getSkuImage(rows[currentSkuIndex]?.name)}
-                                        resizeMode="cover"
+                                        resizeMode="contain"
                                         style={{ flex: 1, width: '100%' }}
                                     >
                                         <View style={{ flex: 1 }}>
@@ -1055,10 +1172,11 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaSans_700Bold',
     },
     submitBtn: {
-        marginHorizontal: 20,
+        alignSelf: 'center',
+        paddingHorizontal: 40,
         backgroundColor: '#2563eb',
-        paddingVertical: 18,
-        borderRadius: 16,
+        paddingVertical: 12,
+        borderRadius: 30,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
