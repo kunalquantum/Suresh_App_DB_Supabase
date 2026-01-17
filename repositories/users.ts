@@ -112,8 +112,8 @@ export async function getWorkers(): Promise<Array<{ id: number; label: string }>
 
     // Sort workers based on the predefined sequence
     const sorted = rows.sort((a: { label: string }, b: { label: string }) => {
-        const aLabel = a.label.toLowerCase();
-        const bLabel = b.label.toLowerCase();
+        const aLabel = a.label.trim().toLowerCase();
+        const bLabel = b.label.trim().toLowerCase();
 
         const aIndex = sequenceMap.get(aLabel);
         const bIndex = sequenceMap.get(bLabel);

@@ -301,6 +301,50 @@ export async function fetchPendingSubmissions(): Promise<PendingSubmission[]> {
     });
 }
 
+export async function fetchAllSubmissionsForApproval(): Promise<PendingSubmission[]> {
+    const { data, error } = await supabase
+        .from('submissions')
+        .select(`
+            id,
+            user_id,
+            for_date,
+            total_amount,
+            cash,
+            online,
+            total_due,
+            remaining_due,
+            previous_balance,
+            adjustment,
+            status,
+            users ( username, location )
+        `)
+        // .eq('status', 'pending') // REMOVED to show ALL
+        .order('for_date', { ascending: false });
+
+    if (error) throw error;
+
+    const formatted = data.map((s: any) => ({
+        id: s.id,
+        user_id: s.user_id,
+        worker: s.users?.location || s.users?.username,
+        for_date: s.for_date,
+        total_amount: s.total_amount,
+        cash: s.cash,
+        online: s.online,
+        total_due: s.total_due,
+        remaining_due: s.remaining_due,
+        previous_balance: s.previous_balance || 0,
+        adjustment: s.adjustment || 0,
+        status: s.status // Added status so UI can maybe show it
+    }));
+
+    // Manual sort by worker name since we couldn't easily join-sort
+    return formatted.sort((a, b) => {
+        if (a.for_date !== b.for_date) return 0; // Already sorted by date
+        return a.worker.localeCompare(b.worker);
+    });
+}
+
 export async function fetchPendingCount(): Promise<number> {
     const { count, error } = await supabase
         .from('submissions')
@@ -1198,3 +1242,82 @@ export async function fetchLastClosingBalance(userId: number, beforeDate: string
 
     return Number(data?.remaining_due || 0);
 }
+
+export async function fetchMasterTableData(forDate: string): Promise<Record<number, Record<string, { sku: number; mr: number; id: number; submission_id: number }>>> {
+    // 1. Get all submissions for this date
+    const { data: submissions, error: subError } = await supabase
+        .from('submissions')
+        .select('id, user_id')
+        .eq('for_date', forDate);
+
+    if (subError) throw subError;
+    if (!submissions || submissions.length === 0) return {};
+
+    const submissionIds = submissions.map(s => s.id);
+
+    // 2. Get all lines for these submissions
+    const { data: lines, error: linesError } = await supabase
+        .from('submission_lines')
+        .select('submission_id, name, sku, mr, id')
+        .in('submission_id', submissionIds);
+
+    if (linesError) throw linesError;
+
+    // 3. Structure data: userId -> skuName -> { sku, mr, id, submissionId }
+    const result: Record<number, Record<string, { sku: number; mr: number; id: number; submission_id: number }>> = {};
+
+    submissions.forEach(sub => {
+        result[sub.user_id] = {};
+    });
+
+    lines?.forEach((line: any) => {
+        const sub = submissions.find(s => s.id === line.submission_id);
+        if (sub) {
+            result[sub.user_id][line.name] = {
+                sku: line.sku || 0,
+                mr: line.mr || 0,
+                id: line.id,
+                submission_id: line.submission_id
+            };
+        }
+    });
+
+    return result;
+}
+
+export async function updateSubmissionLineCell(
+    submissionId: number,
+    name: string,
+    field: 'sku' | 'mr',
+    value: number
+): Promise<void> {
+    // Check if line exists
+    const { data: existing, error: fetchError } = await supabase
+        .from('submission_lines')
+        .select('id')
+        .eq('submission_id', submissionId)
+        .eq('name', name)
+        .maybeSingle();
+
+    if (fetchError) throw fetchError;
+
+    if (existing) {
+        // Update
+        const { error: updateError } = await supabase
+            .from('submission_lines')
+            .update({ [field]: value })
+            .eq('id', existing.id);
+        if (updateError) throw updateError;
+    } else {
+        // Insert new line
+        const { error: insertError } = await supabase
+            .from('submission_lines')
+            .insert({
+                submission_id: submissionId,
+                name: name,
+                [field]: value
+            });
+        if (insertError) throw insertError;
+    }
+}
+

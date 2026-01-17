@@ -10,6 +10,7 @@ import { LabeledInput } from '../components/ui/LabeledInput';
 
 import { insertSubmission, getSubmissionLinesForDate, getAdminOrdersForLocation, fetchLastSubmissionLines, fetchDetailedWorkerSubmission, fetchLastClosingBalance } from '../repositories/submissions';
 import { getWorkerRates, getSkuSequence, getWorkerDbRates } from '../repositories/rates';
+import { getPopupBackgroundUrl } from '../repositories/settings';
 import { Feather, FontAwesome5, MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 
@@ -152,6 +153,23 @@ export default function Worker() {
     const dbRatesRef = useRef<Record<string, number>>({});
     const isInitializing = useRef<boolean>(true);
     const screenWidth = Dimensions.get('window').width;
+    const [customBg, setCustomBg] = useState<string | null>(null);
+
+    useEffect(() => {
+        (async () => {
+            const url = getPopupBackgroundUrl();
+            // Check if custom bg exists
+            try {
+                const res = await fetch(url, { method: 'HEAD' });
+                if (res.ok) {
+                    // If it's the default placeholder or similar, we might need care, but assuming standard usage
+                    setCustomBg(`${url}?t=${Date.now()}`);
+                }
+            } catch (e) {
+                // console.log('No custom bg found');
+            }
+        })();
+    }, []);
 
 
 
@@ -343,10 +361,11 @@ export default function Worker() {
                     const yesterdayStr = toLocalISOString(d);
                     const lastOrderMap = await getAdminOrdersForLocation(yesterdayStr, user.location || '');
 
+
                     setRows((current) => current.map((r) => {
                         const supply = lastOrderMap[r.name];
                         // Reset everything but prefill SKU
-                        return {
+                        const rawRow = {
                             ...r,
                             sku: supply !== undefined ? supply : 0,
                             mr: 0,
@@ -355,8 +374,11 @@ export default function Worker() {
                             amount: 0,
                             order: ''
                         };
+                        // Calculate amount instantly using latest DB rates
+                        return recalculateRowAmounts(rawRow, dbRatesRef.current);
                     }));
                 }
+
 
             } catch (err) {
                 console.error("Failed to load worker data:", err);
@@ -781,10 +803,16 @@ export default function Worker() {
                 <Modal visible={!!modalRow} transparent animationType="fade" onRequestClose={() => { setModalRow(null); setModalIndex(null); }}>
                     <KeyboardAvoidingView
                         style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' }}
-                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                        behavior={'padding'}
+                        keyboardVerticalOffset={0}
                     >
-                        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: isKeyboardVisible ? 'flex-start' : 'center', padding: isKeyboardVisible ? 16 : 0 }}>
-                            <View style={[styles.modalCard, !isKeyboardVisible && { height: '100%', borderRadius: 0 }]}>
+                        <ScrollView
+                            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 20 }}
+                            keyboardShouldPersistTaps="handled"
+                            scrollEnabled={true}
+                            nestedScrollEnabled={true}
+                        >
+                            <View style={[styles.modalCard, isKeyboardVisible && { marginVertical: 20 }]}>
                                 <View style={[styles.modalHeader, { justifyContent: 'center', paddingBottom: 10 }]}>
                                     <Text style={[styles.modalTitle, { fontSize: 28, textAlign: 'center', flex: 1 }]}>{rows[currentSkuIndex]?.name}</Text>
                                     <Pressable onPress={() => { setModalRow(null); setModalIndex(null); }} style={{ position: 'absolute', right: 0, top: 0 }}>
@@ -798,6 +826,9 @@ export default function Worker() {
                                             <ScrollView
                                                 contentContainerStyle={{ flexGrow: 1, padding: 16 }}
                                                 keyboardShouldPersistTaps="handled"
+                                                scrollEnabled={true}
+                                                nestedScrollEnabled={true}
+                                                showsVerticalScrollIndicator={false}
                                             >
                                                 <View style={styles.modalInputs}>
                                                     <View style={styles.modalInputGroup}>
@@ -871,14 +902,17 @@ export default function Worker() {
                                     </View>
                                 ) : (
                                     <ImageBackground
-                                        source={getSkuImage(rows[currentSkuIndex]?.name)}
-                                        resizeMode="contain"
+                                        source={customBg ? { uri: customBg } : getSkuImage(rows[currentSkuIndex]?.name)}
+                                        resizeMode="cover"
                                         style={{ flex: 1, width: '100%' }}
                                     >
                                         <View style={{ flex: 1 }}>
                                             <ScrollView
                                                 contentContainerStyle={{ flexGrow: 1, padding: 16 }}
                                                 keyboardShouldPersistTaps="handled"
+                                                scrollEnabled={true}
+                                                nestedScrollEnabled={true}
+                                                showsVerticalScrollIndicator={false}
                                             >
                                                 <View style={styles.modalInputs}>
                                                     <View style={styles.modalInputGroup}>

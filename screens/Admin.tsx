@@ -22,6 +22,9 @@ import { getWorkers, getWorkerDetails, updateUserLocation, deleteUser } from '..
 import { getSkuSequence, getWorkerRates, setWorkerRate, setSkuSequence, setWorkerDbRate, getWorkerDbRates, applyRateToAllWorkers, applyDbRateToAllWorkers, getWorkerMrp, setWorkerMrp, applyMrpToAllWorkers, getWorkerAwRates, setWorkerAwRate, applyAwRateToAllWorkers } from '../repositories/rates';
 import { saveMainTableData, loadMainTableData, saveAllMainTableData, type MainTableData } from '../repositories/mainTable';
 import { useAuth } from '../auth/AuthContext';
+import * as ImagePicker from 'expo-image-picker';
+import { uploadPopupBackground } from '../repositories/settings';
+import { supabase } from '../db/supabase';
 
 type Line = {
     name: string;
@@ -58,6 +61,171 @@ export function AdminMain() {
 
     const [forDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
     const [hideTrayQua, setHideTrayQua] = useState<boolean>(false);
+
+    // Master Table State
+    const [workers, setWorkers] = useState<Array<{ id: number; label: string }>>([]);
+    const [masterData, setMasterData] = useState<Record<number, Record<string, { sku: number; mr: number; id: number; submission_id: number }>>>({});
+    const [dynamicColumns, setDynamicColumns] = useState<any[]>([]);
+
+    // Location Payment Data State (grouped by location key)
+    const [locationPaymentData, setLocationPaymentData] = useState<Record<string, { cash: number; online: number }>>({});
+
+    useEffect(() => {
+        (async () => {
+            const { getWorkers } = await import('../repositories/users');
+            const w = await getWorkers();
+            setWorkers(w);
+
+            // Create dynamic columns
+            const skuCols: any[] = [];
+            const mrCols: any[] = [];
+
+            for (const worker of w) {
+                skuCols.push({
+                    key: `w_${worker.id}_sku`,
+                    title: 'SKU',
+                    width: 90,
+                    align: 'right',
+                    keyboard: 'numeric',
+                    workerId: worker.id,
+                    field: 'sku'
+                });
+                mrCols.push({
+                    key: `w_${worker.id}_mr`,
+                    title: 'MR',
+                    width: 90,
+                    align: 'right',
+                    keyboard: 'numeric',
+                    workerId: worker.id,
+                    field: 'mr',
+                    backgroundColor: '#fff0f0'
+                });
+            }
+
+            // Add Total and Remark columns for SKU section
+            skuCols.push({
+                key: 'sku_total',
+                title: 'TOTAL',
+                width: 80,
+                align: 'right',
+                editable: false,
+                fontWeight: 'bold',
+                backgroundColor: '#f0fdf4'
+            });
+            skuCols.push({
+                key: 'sku_remark',
+                title: 'REMARK',
+                width: 80,
+                align: 'right',
+                editable: false,
+                colorKey: 'sku_remarkColor',
+                fontWeight: 'bold'
+            });
+
+            // Add spacer before MR section
+            const midSpacer = { key: 'spacer_mid', title: '', width: 40, editable: false, backgroundColor: '#f1f5f9' };
+
+            // Add SKU reference column before MR section
+            const skuRefCol = {
+                key: 'sku_ref',
+                title: 'SKU',
+                width: 80,
+                editable: false,
+                color: '#8b4513',
+                fontWeight: 'bold',
+                backgroundColor: '#f5f5dc'
+            };
+
+            // Add Total column for MR section
+            mrCols.push({
+                key: 'mr_total',
+                title: 'TOTAL',
+                width: 80,
+                align: 'right',
+                editable: false,
+                fontWeight: 'bold',
+                backgroundColor: '#fff0f0'
+            });
+
+            setDynamicColumns([...skuCols, midSpacer, skuRefCol, ...mrCols]);
+        })();
+    }, []);
+
+    const fetchMasterData = useCallback(async () => {
+        const { fetchMasterTableData } = await import('../repositories/submissions');
+        const data = await fetchMasterTableData(forDate);
+        setMasterData(data);
+
+        // Fetch location payment data (cash/online grouped by location)
+        await fetchLocationPaymentData();
+    }, [forDate]);
+
+    const fetchLocationPaymentData = useCallback(async () => {
+        try {
+            const { getWorkers } = await import('../repositories/users');
+            const workers = await getWorkers();
+
+            // Fetch all submissions for today
+            const { data: submissions, error } = await supabase
+                .from('submissions')
+                .select('user_id, cash, online, users!inner(location)')
+                .eq('for_date', forDate);
+
+            if (error) throw error;
+
+            // Group by location and sum cash/online
+            const locationPayments: Record<string, { cash: number; online: number }> = {};
+
+            // Initialize all locations
+            const locations = [
+                'prabhadevi_1', 'prabhadevi_2', 'parel', 'saat_rasta', 'sea_face',
+                'worli_bdd', 'worli_mix', 'matunga', 'mahim', 'koli_wada'
+            ];
+            locations.forEach(loc => {
+                locationPayments[loc] = { cash: 0, online: 0 };
+            });
+
+            // Map location names to keys
+            const locationMap: Record<string, string> = {
+                'PRABHADEVI 1': 'prabhadevi_1',
+                'PRABHADEVI 2': 'prabhadevi_2',
+                'PAREL': 'parel',
+                'SAAT RASTA': 'saat_rasta',
+                'SEA FACE': 'sea_face',
+                'WORLI B.D.D': 'worli_bdd',
+                'WORLI BDD': 'worli_bdd',
+                'WORLI MIX': 'worli_mix',
+                'MATUNGA': 'matunga',
+                'MAHIM': 'mahim',
+                'KOLI WADA': 'koli_wada'
+            };
+
+            // Sum up payments by location
+            submissions?.forEach((sub: any) => {
+                const userLocation = sub.users?.location?.toUpperCase() || '';
+                const locationKey = locationMap[userLocation];
+
+                if (locationKey && locationPayments[locationKey]) {
+                    locationPayments[locationKey].cash += Number(sub.cash) || 0;
+                    locationPayments[locationKey].online += Number(sub.online) || 0;
+                }
+            });
+
+            setLocationPaymentData(locationPayments);
+        } catch (error) {
+            console.error('Error fetching location payment data:', error);
+        }
+    }, [forDate]);
+
+    useEffect(() => {
+        void fetchMasterData();
+        // Poll for live updates every 10s? Or just rely on manual refresh? 
+        // User asked for "live". Polling is safest for V1.
+        const interval = setInterval(fetchMasterData, 5000);
+        return () => clearInterval(interval);
+    }, [fetchMasterData]);
+
+
     const [rows, setRows] = useState<Line[]>(() => {
         // Data from the spreadsheet
         const skuData: Record<string, { jali: number; jaliQua: number }> = {
@@ -118,11 +286,17 @@ export function AdminMain() {
     const extraRows = rows.filter((r) => extraSkuNames.includes(r.name));
 
     // Filter columns based on hidden state - only hide TRAY QTY if requested
-    const visibleColumns = PRICING_COLUMNS.filter(col => !(hideTrayQua && col.key === 'jaliQua'));
+    const visibleColumns = useMemo(() => {
+        const base = PRICING_COLUMNS.filter(col => !(hideTrayQua && col.key === 'jaliQua'));
+        const spacer = { key: 'spacer_base', title: '', width: 40, editable: false, backgroundColor: '#f1f5f9' };
+        return [...base, spacer, ...dynamicColumns];
+    }, [hideTrayQua, dynamicColumns]);
+
     const [focusedCell, setFocusedCell] = useState<{ rowIndex: number, columnIndex: number } | null>(null);
     const gridRefs = useRef<{ [key: string]: any }>({});
     const mainScrollRef = useRef<ScrollView>(null);
     const extraScrollRef = useRef<ScrollView>(null);
+    const paymentScrollRef = useRef<ScrollView>(null);
     const isScrolling = useRef<boolean>(false);
 
     // Synchronized scrolling handlers
@@ -130,9 +304,8 @@ export function AdminMain() {
         if (isScrolling.current) return;
         const scrollX = event.nativeEvent.contentOffset.x;
         isScrolling.current = true;
-        if (extraScrollRef.current) {
-            extraScrollRef.current.scrollTo({ x: scrollX, animated: false });
-        }
+        extraScrollRef.current?.scrollTo({ x: scrollX, animated: false });
+        paymentScrollRef.current?.scrollTo({ x: scrollX, animated: false });
         setTimeout(() => { isScrolling.current = false; }, 50);
     };
 
@@ -140,11 +313,99 @@ export function AdminMain() {
         if (isScrolling.current) return;
         const scrollX = event.nativeEvent.contentOffset.x;
         isScrolling.current = true;
-        if (mainScrollRef.current) {
-            mainScrollRef.current.scrollTo({ x: scrollX, animated: false });
-        }
+        mainScrollRef.current?.scrollTo({ x: scrollX, animated: false });
+        paymentScrollRef.current?.scrollTo({ x: scrollX, animated: false });
         setTimeout(() => { isScrolling.current = false; }, 50);
     };
+
+    const handlePaymentScroll = (event: any) => {
+        if (isScrolling.current) return;
+        const scrollX = event.nativeEvent.contentOffset.x;
+        isScrolling.current = true;
+        mainScrollRef.current?.scrollTo({ x: scrollX, animated: false });
+        extraScrollRef.current?.scrollTo({ x: scrollX, animated: false });
+        setTimeout(() => { isScrolling.current = false; }, 50);
+    };
+
+    const handleChange = useCallback((rowIndex: number, key: string, text: string) => {
+        setRows((prev) => {
+            const next = [...prev];
+            const row = { ...next[rowIndex] } as any;
+            if (['jali', 'jaliQua', 'previousQua'].includes(key)) {
+                row[key] = Number(text) || 0;
+            } else {
+                row[key] = text;
+            }
+            // compute total quantity: (jali * jaliQua) + previousQua
+            row.totalQua = (Number(row.jali) || 0) * (Number(row.jaliQua) || 0) + (Number(row.previousQua) || 0);
+            next[rowIndex] = row as Line;
+
+            // Save to database when editable fields change
+            if (['jali', 'jaliQua', 'previousQua'].includes(key)) {
+                saveMainTableData({
+                    sku_name: row.name,
+                    jali: Number(row.jali) || 0,
+                    jali_qua: Number(row.jaliQua) || 0,
+                    previous_qua: Number(row.previousQua) || 0,
+                    total_qua: Number(row.totalQua) || 0
+                }).catch(console.error);
+            }
+
+            return next;
+        });
+    }, []);
+
+    const handleMasterCellChange = useCallback((rowIndex: number, key: string, text: string) => {
+        // Check if it's a dynamic column
+        if (key.startsWith('w_')) {
+            // key format: w_{userId}_{sku|mr}
+            const colDef = dynamicColumns.find(c => c.key === key);
+            if (!colDef) return;
+
+            const rowName = rows[rowIndex]?.name;
+            if (!rowName) return;
+
+            const val = Number(text) || 0;
+            const userId = colDef.workerId;
+            const field = colDef.field as 'sku' | 'mr';
+
+            // Optimistic update
+            setMasterData(prev => {
+                const userRec = prev[userId] || {};
+                const skuline = userRec[rowName] || { sku: 0, mr: 0, id: 0, submission_id: 0 }; // 0 ids wont work for update but fetch will fix it eventualy. 
+                // Actually if submission_id is 0, we can't update. We need a submission to exist.
+                // The user said "autopopulated" which implies existing. If manual entry, we need to know submission_id.
+                // For now, only update if we have a submissionId from fetch.
+                return {
+                    ...prev,
+                    [userId]: {
+                        ...userRec,
+                        [rowName]: { ...skuline, [field]: val }
+                    }
+                };
+            });
+
+            // Call backend API
+            // We need submission_id. It's in masterData.
+            const currentData = masterData[userId]?.[rowName];
+            if (currentData && currentData.submission_id) {
+                import('../repositories/submissions').then(({ updateSubmissionLineCell }) => {
+                    updateSubmissionLineCell(currentData.submission_id, rowName, field, val).catch(err => {
+                        console.error("Failed to update master cell", err);
+                        Alert.alert("Error", "Failed to save cell change");
+                        // Revert?
+                    });
+                });
+            } else {
+                console.warn("No submission found for this cell update - skipping backend update pending properly logic for creating submissions via admin table.");
+                // In V1 we skip if no submission exists
+            }
+
+        } else {
+            handleChange(rowIndex, key, text);
+        }
+    }, [rows, dynamicColumns, masterData, handleChange]);
+
 
     useEffect(() => {
         (async () => {
@@ -189,40 +450,57 @@ export function AdminMain() {
         const jaliQua = mainRows.reduce((s, r) => s + (Number(r.jaliQua) || 0), 0);
         const totalQua = mainRows.reduce((s, r) => s + (Number(r.totalQua) || 0), 0);
         const previousQua = mainRows.reduce((s, r) => s + (Number(r.previousQua) || 0), 0);
+
         const extraJali = extraRows.reduce((s, r) => s + (Number(r.jali) || 0), 0);
         const extraJaliQua = extraRows.reduce((s, r) => s + (Number(r.jaliQua) || 0), 0);
         const extraTotalQua = extraRows.reduce((s, r) => s + (Number(r.totalQua) || 0), 0);
         const extraPreviousQua = extraRows.reduce((s, r) => s + (Number(r.previousQua) || 0), 0);
-        return { jali, jaliQua, totalQua, previousQua, extraJali, extraJaliQua, extraTotalQua, extraPreviousQua };
-    }, [mainRows, extraRows]);
 
-    const handleChange = useCallback((rowIndex: number, key: string, text: string) => {
-        setRows((prev) => {
-            const next = [...prev];
-            const row = { ...next[rowIndex] } as any;
-            if (['jali', 'jaliQua', 'previousQua'].includes(key)) {
-                row[key] = Number(text) || 0;
-            } else {
-                row[key] = text;
-            }
-            // compute total quantity: (jali * jaliQua) + previousQua
-            row.totalQua = (Number(row.jali) || 0) * (Number(row.jaliQua) || 0) + (Number(row.previousQua) || 0);
-            next[rowIndex] = row as Line;
+        const dynTotals: Record<string, number> = {};
+        const extraDynTotals: Record<string, number> = {};
 
-            // Save to database when editable fields change
-            if (['jali', 'jaliQua', 'previousQua'].includes(key)) {
-                saveMainTableData({
-                    sku_name: row.name,
-                    jali: Number(row.jali) || 0,
-                    jali_qua: Number(row.jaliQua) || 0,
-                    previous_qua: Number(row.previousQua) || 0,
-                    total_qua: Number(row.totalQua) || 0
-                }).catch(console.error);
-            }
+        const calculateDynTotals = (rowsToSum: any[], targetObj: any, prefix = '') => {
+            // Init
+            workers.forEach(w => {
+                targetObj[`${prefix}w_${w.id}_sku`] = 0;
+                targetObj[`${prefix}w_${w.id}_mr`] = 0;
+            });
+            targetObj[`${prefix}sku_total`] = 0;
+            targetObj[`${prefix}mr_total`] = 0;
 
-            return next;
-        });
-    }, []);
+            rowsToSum.forEach(r => {
+                let rowSkuTotal = 0;
+                let rowMrTotal = 0;
+                workers.forEach(w => {
+                    const cell = masterData[w.id]?.[r.name];
+                    const sku = cell?.sku || 0;
+                    const mr = cell?.mr || 0;
+                    targetObj[`${prefix}w_${w.id}_sku`] += sku;
+                    targetObj[`${prefix}w_${w.id}_mr`] += mr;
+                    rowSkuTotal += sku;
+                    rowMrTotal += mr;
+                });
+                targetObj[`${prefix}sku_total`] += rowSkuTotal;
+                targetObj[`${prefix}mr_total`] += rowMrTotal;
+            });
+        };
+
+        calculateDynTotals(mainRows, dynTotals);
+        // For extra rows, we might need unique keys if we want to differentiate in footer map?
+        // Actually, the footer map iterates columns. Columns keys are `w_id_sku`.
+        // So `dynTotals` handles Main Footer.
+        // `extraDynTotals` handles Extra Footer.
+        // But keys are same. I should store them separately or use prefix?
+        // Let's use `extra` prefix logic for manual extraction or just return an object `extraDyn`?
+        // The return object is flat.
+        // So I will prefix extra keys with `extra_`? Column keys don't have prefix.
+        // Footer loop logic: `if (inExtraSection) key = 'extra_' + col.key`?
+        // Currently `totals` has `extraJali`.
+        // I will use `extra_` prefix for dynamic keys in the return object.
+        calculateDynTotals(extraRows, extraDynTotals, 'extra_');
+
+        return { jali, jaliQua, totalQua, previousQua, extraJali, extraJaliQua, extraTotalQua, extraPreviousQua, ...dynTotals, ...extraDynTotals };
+    }, [mainRows, extraRows, workers, masterData]);
 
     // Excel-like navigation: move to next row when Enter is pressed
     function handleEnterPress(rowIndex: number, columnIndex: number) {
@@ -279,19 +557,50 @@ export function AdminMain() {
                         scrollEventThrottle={16}
                     >
                         <View style={[styles.sheetContainer, { minWidth: undefined, alignSelf: 'flex-start' }]}>
+                            {/* Location Header Row */}
+                            <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#f8fafc', alignItems: 'center', height: 40 }}>
+                                {visibleColumns.map((col: any, index: number) => {
+                                    if (col.workerId) {
+                                        const worker = workers.find(w => w.id === col.workerId);
+                                        return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>
+                                            {worker ? worker.label.toUpperCase() : ''}
+                                        </Text>;
+                                    }
+                                    return <View key={col.key} style={{ width: col.width }} />;
+                                })}
+                            </View>
                             <GridHeader columns={visibleColumns} />
                             <View style={{ flex: 1 }}>
                                 <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                                     {mainRows.map((row, idx) => {
                                         const actualIndex = rows.findIndex(r => r.name === row.name);
+                                        const mergedRow = { ...row, sr: idx + 1, sku_ref: row.name } as any;
+                                        workers.forEach(w => {
+                                            const cell = masterData[w.id]?.[row.name];
+                                            if (cell) {
+                                                mergedRow[`w_${w.id}_sku`] = cell.sku;
+                                                mergedRow[`w_${w.id}_mr`] = cell.mr;
+                                            }
+                                        });
+
+                                        const sumWorkers = workers.reduce((s, w) => s + (mergedRow[`w_${w.id}_sku`] || 0), 0);
+                                        const sumMr = workers.reduce((s, w) => s + (mergedRow[`w_${w.id}_mr`] || 0), 0);
+                                        mergedRow.sku_total = sumWorkers;
+                                        mergedRow.mr_total = sumMr;
+
+                                        const diff = (Number(row.totalQua) || 0) - sumWorkers;
+                                        mergedRow.sku_remark = diff;
+                                        if (diff > 0) mergedRow.sku_remarkColor = '#ef4444';
+                                        else if (diff < 0) mergedRow.sku_remarkColor = '#059669';
+
                                         return (
                                             <GridRow
                                                 key={row.name + idx}
                                                 columns={visibleColumns}
-                                                row={{ ...row, sr: idx + 1 } as any}
+                                                row={mergedRow}
                                                 rowIndex={actualIndex}
                                                 onChange={() => { }} // Deprecated but required by types
-                                                onCellChange={handleChange}
+                                                onCellChange={handleMasterCellChange}
                                                 onEnterPress={handleEnterPress}
                                             />
                                         );
@@ -306,7 +615,11 @@ export function AdminMain() {
                                     if (col.key === 'jaliQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.jaliQua}</Text>;
                                     if (col.key === 'previousQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.previousQua}</Text>;
                                     if (col.key === 'totalQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.totalQua}</Text>;
-                                    return null;
+
+                                    if ((totals as any)[col.key] !== undefined) {
+                                        return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{(totals as any)[col.key]}</Text>;
+                                    }
+                                    return <Text key={col.key} style={[styles.footerCell, { width: col.width }]} />;
                                 })}
                             </View>
                         </View>
@@ -326,23 +639,55 @@ export function AdminMain() {
                                 scrollEventThrottle={16}
                             >
                                 <View style={[styles.sheetContainer, { minWidth: undefined, alignSelf: 'flex-start' }]}>
+                                    {/* Location Header Row */}
+                                    <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#f8fafc', alignItems: 'center', height: 40 }}>
+                                        {visibleColumns.map((col: any, index: number) => {
+                                            if (col.workerId) {
+                                                const worker = workers.find(w => w.id === col.workerId);
+                                                return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>
+                                                    {worker ? worker.label.toUpperCase() : ''}
+                                                </Text>;
+                                            }
+                                            return <View key={col.key} style={{ width: col.width }} />;
+                                        })}
+                                    </View>
                                     <GridHeader columns={visibleColumns} />
                                     <View style={{ flex: 1 }}>
                                         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                                             {extraRows.map((row, idx) => {
                                                 const actualIndex = rows.findIndex(r => r.name === row.name);
+                                                const mergedRow = { ...row, sr: idx + 1, sku_ref: row.name } as any;
+                                                workers.forEach(w => {
+                                                    const cell = masterData[w.id]?.[row.name];
+                                                    if (cell) {
+                                                        mergedRow[`w_${w.id}_sku`] = cell.sku;
+                                                        mergedRow[`w_${w.id}_mr`] = cell.mr;
+                                                    }
+                                                });
+
+                                                const sumWorkers = workers.reduce((s, w) => s + (mergedRow[`w_${w.id}_sku`] || 0), 0);
+                                                const sumMr = workers.reduce((s, w) => s + (mergedRow[`w_${w.id}_mr`] || 0), 0);
+                                                mergedRow.sku_total = sumWorkers;
+                                                mergedRow.mr_total = sumMr;
+
+                                                const diff = (Number(row.totalQua) || 0) - sumWorkers;
+                                                mergedRow.sku_remark = diff;
+                                                if (diff > 0) mergedRow.sku_remarkColor = '#ef4444';
+                                                else if (diff < 0) mergedRow.sku_remarkColor = '#059669';
                                                 return (
                                                     <GridRow
                                                         key={row.name + idx}
                                                         columns={visibleColumns}
-                                                        row={{ ...row, sr: idx + 1 } as any}
+                                                        row={mergedRow}
                                                         rowIndex={actualIndex}
                                                         onChange={() => { }} // Deprecated but required by types
-                                                        onCellChange={handleChange}
+                                                        onCellChange={handleMasterCellChange}
                                                         onEnterPress={handleEnterPress}
                                                     />
                                                 );
                                             })}
+
+
                                         </ScrollView>
                                     </View>
                                     <View style={styles.footerRow}>
@@ -353,13 +698,127 @@ export function AdminMain() {
                                             if (col.key === 'jaliQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.extraJaliQua}</Text>;
                                             if (col.key === 'previousQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.extraPreviousQua}</Text>;
                                             if (col.key === 'totalQua') return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{totals.extraTotalQua}</Text>;
-                                            return null;
+
+                                            const extraKey = `extra_${col.key}`;
+                                            if ((totals as any)[extraKey] !== undefined) {
+                                                return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right' }]}>{(totals as any)[extraKey]}</Text>;
+                                            }
+                                            return <Text key={col.key} style={[styles.footerCell, { width: col.width }]} />;
                                         })}
                                     </View>
                                 </View>
                             </ScrollView>
                         </View>
                     )}
+
+                    {/* Location Payment Summary Section */}
+                    <View style={{ marginTop: 20, marginBottom: 40 }}>
+                        <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 8, paddingHorizontal: 4 }}>Location Payments</Text>
+                        <ScrollView
+                            ref={paymentScrollRef}
+                            horizontal
+                            bounces={false}
+                            showsHorizontalScrollIndicator={true}
+                            onScroll={handlePaymentScroll}
+                            scrollEventThrottle={16}
+                            style={{ flex: 1 }}
+                        >
+                            <View style={[styles.sheetContainer, { minWidth: undefined, alignSelf: 'flex-start' }]}>
+                                {/* Header Row - Location Names */}
+                                <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#f8fafc', alignItems: 'center', height: 40 }}>
+                                    {visibleColumns.map((col: any, index: number) => {
+                                        if (!col.workerId) {
+                                            if (index === 0) return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>PAYMENT TYPE</Text>;
+                                            if (col.key === 'sku_total') {
+                                                return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>TOTAL</Text>;
+                                            }
+                                            return <View key={col.key} style={{ width: col.width }} />;
+                                        }
+
+                                        if (col.field === 'sku') {
+                                            const worker = workers.find(w => w.id === col.workerId);
+                                            return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>
+                                                {worker ? worker.label.toUpperCase() : ''}
+                                            </Text>;
+                                        }
+                                        return <View key={col.key} style={{ width: col.width }} />;
+                                    })}
+                                </View>
+
+                                {/* Cash Row */}
+                                <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#fff', alignItems: 'center', height: 40 }}>
+                                    {visibleColumns.map((col: any, index: number) => {
+                                        // Fixed Columns / Spacers
+                                        if (!col.workerId) {
+                                            if (index === 0) return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, fontWeight: 'bold' }]}>CASH</Text>;
+                                            if (col.key === 'sku_total') {
+                                                const total = Object.values(locationPaymentData).reduce((s, d) => s + (d?.cash || 0), 0);
+                                                return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', color: '#14532d' }]}>{total}</Text>;
+                                            }
+                                            return <View key={col.key} style={{ width: col.width }} />;
+                                        }
+
+                                        // Worker Columns - Align with SKU
+                                        if (col.field === 'sku') {
+                                            const worker = workers.find(w => w.id === col.workerId);
+                                            const key = worker ? worker.label.toLowerCase().replace(/ /g, '_') : '';
+                                            const val = locationPaymentData[key]?.cash || 0;
+                                            return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', color: '#166534', fontWeight: '600' }]}>{val}</Text>;
+                                        }
+
+                                        // Other columns (MR)
+                                        return <View key={col.key} style={{ width: col.width }} />;
+                                    })}
+                                </View>
+
+                                {/* Online Row */}
+                                <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#f8fafc', alignItems: 'center', height: 40 }}>
+                                    {visibleColumns.map((col: any, index: number) => {
+                                        if (!col.workerId) {
+                                            if (index === 0) return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, fontWeight: 'bold' }]}>ONLINE</Text>;
+                                            if (col.key === 'sku_total') {
+                                                const total = Object.values(locationPaymentData).reduce((s, d) => s + (d?.online || 0), 0);
+                                                return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', color: '#075985' }]}>{total}</Text>;
+                                            }
+                                            return <View key={col.key} style={{ width: col.width }} />;
+                                        }
+
+                                        if (col.field === 'sku') {
+                                            const worker = workers.find(w => w.id === col.workerId);
+                                            const key = worker ? worker.label.toLowerCase().replace(/ /g, '_') : '';
+                                            const val = locationPaymentData[key]?.online || 0;
+                                            return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', color: '#0369a1', fontWeight: '600' }]}>{val}</Text>;
+                                        }
+                                        return <View key={col.key} style={{ width: col.width }} />;
+                                    })}
+                                </View>
+
+                                {/* Total Row (Cash + Online) */}
+                                <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#f0fdf4', alignItems: 'center', height: 40 }}>
+                                    {visibleColumns.map((col: any, index: number) => {
+                                        // Fixed Columns
+                                        if (!col.workerId) {
+                                            if (index === 0) return <Text key={col.key} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.footerCell, { width: col.width, fontWeight: 'bold', fontSize: 11, color: '#64748b' }]}>TOTAL</Text>;
+                                            if (col.key === 'sku_total') {
+                                                const grandTotal = Object.values(locationPaymentData).reduce((s, d) => s + (d?.cash || 0) + (d?.online || 0), 0);
+                                                return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 12, color: '#000' }]}>{grandTotal}</Text>;
+                                            }
+                                            return <View key={col.key} style={{ width: col.width }} />;
+                                        }
+
+                                        // Worker Columns
+                                        if (col.field === 'sku') {
+                                            const worker = workers.find(w => w.id === col.workerId);
+                                            const key = worker ? worker.label.toLowerCase().replace(/ /g, '_') : '';
+                                            const total = (locationPaymentData[key]?.cash || 0) + (locationPaymentData[key]?.online || 0);
+                                            return <Text key={col.key} style={[styles.footerCell, { width: col.width, textAlign: 'right', fontWeight: 'bold', fontSize: 12, color: '#000' }]}>{total}</Text>;
+                                        }
+                                        return <View key={col.key} style={{ width: col.width }} />;
+                                    })}
+                                </View>
+                            </View>
+                        </ScrollView>
+                    </View>
                 </ScrollView>
             </KeyboardAvoidingView>
         </SafeAreaView>
@@ -897,7 +1356,7 @@ export function AdminOrders() {
 export function ApprovalsTab() {
     const db = null; // Removing db context
     const [items, setItems] = useState<any[]>([]);
-    const [date, setDate] = useState<Date | null>(null);
+    const [date, setDate] = useState<Date | null>(new Date());
     const [showPicker, setShowPicker] = useState<boolean>(false);
     const [selectedSubmission, setSelectedSubmission] = useState<any>(null);
     const [approvalData, setApprovalData] = useState<any[]>([]);
@@ -908,22 +1367,16 @@ export function ApprovalsTab() {
     const [totals, setTotals] = useState<{ sku: number; mr: number; fr: number; sale: number; amount: number; order: number; remarkLeft: number }>({ sku: 0, mr: 0, fr: 0, sale: 0, amount: 0, order: 0, remarkLeft: 0 });
 
     async function refresh(d: Date | null = date) {
-        const rows = await fetchPendingSubmissions();
+        const { fetchAllSubmissionsForApproval } = await import('../repositories/submissions');
+        const rows = await fetchAllSubmissionsForApproval();
         if (d) {
             const day = d.toISOString().slice(0, 10);
             const filtered = rows.filter(r => r.for_date === day);
 
-            // Group by location and keep only the most recent submission for each location
-            const locationMap = new Map();
-            filtered.forEach(submission => {
-                const location = submission.location || 'No Location';
-                const existing = locationMap.get(location);
-                if (!existing || new Date(submission.created_at || submission.id) > new Date(existing.created_at || existing.id)) {
-                    locationMap.set(location, submission);
-                }
-            });
-
-            const stackedItems = Array.from(locationMap.values());
+            // User Request: "show all the submitted detailed tables like now it is only showin g the most recent .. it should show for todays"
+            // So we DO NOT group by location. We show all filtered rows.
+            // Sorting by ID desc (newest first)
+            const stackedItems = filtered.sort((a, b) => b.id - a.id);
             setItems(stackedItems);
 
             // compute totals across all submission lines + compare with order_totals
@@ -2701,7 +3154,29 @@ function SettingsTab() {
     const [skuSeq, setSkuSeq] = useState('');
     const [workers, setWorkers] = useState<Array<{ id: number; username: string; location: string | null }>>([]);
     const [newWorker, setNewWorker] = useState<{ username: string; password: string; location?: string }>({ username: '', password: '', location: '' });
+    const [uploadingBg, setUploadingBg] = useState(false);
+
     useEffect(() => { (async () => setWorkers(await getWorkerDetails()))(); }, []);
+
+    async function pickAndUploadBg() {
+        try {
+            const result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                allowsEditing: true,
+                quality: 1,
+            });
+            if (!result.canceled) {
+                setUploadingBg(true);
+                const url = await uploadPopupBackground(result.assets[0].uri);
+                if (url) Alert.alert('Success', 'Background updated.');
+                else throw new Error('Upload failed');
+            }
+        } catch (e) {
+            Alert.alert('Error', 'Failed to upload image.');
+        } finally {
+            setUploadingBg(false);
+        }
+    }
 
     async function addSku() {
         const seq = Math.max(1, Number(skuSeq) || 0);
@@ -2762,6 +3237,14 @@ function SettingsTab() {
                 <Pressable onPress={addWorker} style={{ marginTop: 8, padding: 10, backgroundColor: '#10b981', borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center' }}>Create Worker</Text></Pressable>
             </View>
 
+            <View style={{ borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                <Text style={{ fontWeight: '600', marginBottom: 8 }}>Appearance</Text>
+                <Text style={{ color: '#4b5563', marginBottom: 8, fontSize: 13 }}>Standard background for worker popups.</Text>
+                <Pressable onPress={pickAndUploadBg} style={{ padding: 10, backgroundColor: '#8b5cf6', borderRadius: 8 }}>
+                    <Text style={{ color: 'white', textAlign: 'center' }}>{uploadingBg ? 'Uploading...' : 'Upload Popup Background'}</Text>
+                </Pressable>
+            </View>
+
             <View style={{ borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12 }}>
                 <Text style={{ fontWeight: '600', marginBottom: 8 }}>Workers</Text>
                 <ScrollView style={{ maxHeight: 300 }}>
@@ -2794,6 +3277,7 @@ function WorkersTab() {
     const [selectedWorker, setSelectedWorker] = useState<number | null>(null);
     const [approvalData, setApprovalData] = useState<any[]>([]);
     const [showApprovalTable, setShowApprovalTable] = useState(false);
+    const [hideComm, setHideComm] = useState(false);
 
     useEffect(() => { (async () => setRows(await fetchTodaySubmissionStatus(today)))(); }, []);
 
@@ -2970,6 +3454,12 @@ function WorkersTab() {
                             <Text style={{ fontSize: 18, fontWeight: '600' }}>Detailed Submission Review</Text>
                             <View style={{ flexDirection: 'row', gap: 10 }}>
                                 <Pressable
+                                    onPress={() => setHideComm(!hideComm)}
+                                    style={{ padding: 8, backgroundColor: '#6366f1', borderRadius: 6 }}
+                                >
+                                    <Text style={{ color: 'white' }}>{hideComm ? 'Show Details' : 'Hide Details'}</Text>
+                                </Pressable>
+                                <Pressable
                                     onPress={saveApprovalChanges}
                                     style={{ padding: 8, backgroundColor: '#10b981', borderRadius: 6 }}
                                 >
@@ -2996,9 +3486,10 @@ function WorkersTab() {
                                     { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const },
                                     { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const },
                                     { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const },
+                                    { key: 'self_comm_value', title: 'SELF COMM', width: 90, align: 'right' as const },
                                     { key: 'percentage', title: '%', width: 60, align: 'right' as const },
                                     { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const }
-                                ]} />
+                                ].filter(c => !hideComm || !['mr_value', 'fr_value', 'db_comm_value', 'self_comm_value'].includes(c.key))} />
                                 <ScrollView style={{ maxHeight: 500 }} nestedScrollEnabled>
                                     {approvalData.map((row, idx) => (
                                         <GridRow
@@ -3014,9 +3505,10 @@ function WorkersTab() {
                                                 { key: 'fr_value', title: 'FR VALUE', width: 80, align: 'right' as const, editable: false },
                                                 { key: 'sale_amount', title: 'SALE AMOUNT', width: 100, align: 'right' as const, editable: false },
                                                 { key: 'db_comm_value', title: 'DB COMM', width: 90, align: 'right' as const, editable: false },
+                                                { key: 'self_comm_value', title: 'SELF COMM', width: 90, align: 'right' as const, editable: false },
                                                 { key: 'percentage', title: '%', width: 60, align: 'right' as const, editable: false },
                                                 { key: 'order_qty', title: 'ORDER', width: 60, align: 'right' as const, keyboard: 'numeric' as const, backgroundColor: '#f3f0ff' }
-                                            ]}
+                                            ].filter(c => !hideComm || !['mr_value', 'fr_value', 'db_comm_value', 'self_comm_value'].includes(c.key))}
                                             row={row}
                                             onChange={(k, v) => handleApprovalChange(idx, k, v)}
                                         />
